@@ -1,9 +1,525 @@
 {
   "date": "2026-11-30",
-  "updatedAt": "2026-11-30T13:32:37+02:00",
+  "updatedAt": "2026-11-30T17:37:05+02:00",
   "timezone": "Africa/Cairo",
   "source": "https://misrquran.gov.eg/",
   "programs": [
+    {
+      "id": "prog_0d6f7d3eff",
+      "title": "مع الصحابة والتابعين",
+      "start": "00:00",
+      "durationMinutes": 10
+    },
+    {
+      "id": "prog_67b28d7a57",
+      "title": "موسوعة الفقه الإسلامى",
+      "start": "00:11",
+      "durationMinutes": 6
+    },
+    {
+      "id": "prog_4c143f85f1",
+      "title": "القرآن المجود",
+      "start": "00:18",
+      "durationMinutes": 39
+    },
+    {
+      "id": "prog_c91b0e1d24",
+      "title": "ربط",
+      "start": "00:58",
+      "durationMinutes": 1
+    },
+    {
+      "id": "prog_5aba484bab",
+      "title": "المصحف المرتل للقارئ الشيخ محمد صديق المنشاوي",
+      "start": "01:00",
+      "durationMinutes": 29
+    },
+    {
+      "id": "prog_022d90e207",
+      "title": "ابتهال",
+      "start": "01:30",
+      "durationMinutes": 3
+    },
+    {
+      "id": "prog_f97da9c791",
+      "title": "الختمة المرتلة",
+      "start": "01:34",
+      "durationMinutes": 29
+    },
+    {
+      "id": "prog_c91b0e1d24",
+      "title": "ربط",
+      "start": "02:04",
+      "durationMinutes": 1
+    },
+    {
+      "id": "prog_4c143f85f1",
+      "title": "القرآن المجود",
+      "start": "02:06",
+      "durationMinutes": 29
+    },
+    {
+      "id": "prog_eb5f66ecf8",
+      "title": "قيم وسلوكيات",
+      "start": "02:36",
+      "durationMinutes": 1
+    },
+    {
+      "id": "prog_4c143f85f1",
+      "title": "القرآن المجود",
+      "start": "02:38",
+      "durationMinutes": 14
+    },
+    {
+      "id": "prog_d2e779e8a1",
+      "title": "الصلاة على النبي صلى الله عليه وسلم",
+      "start": "02:53",
+      "durationMinutes": 2
+    },
+    {
+      "id": "prog_4c143f85f1",
+      "title": "القرآن المجود",
+      "start": "02:56",
+      "durationMinutes": 11
+    },
+    {
+      "id": "prog_d2e779e8a1",
+      "title": "الصلاة على النبي صلى الله عليه وسلم",
+      "start": "03:08",
+      "durationMinutes": 4
+    },
+    {
+      "id": "prog_5aba484bab",
+      "title": "المصحف المرتل للقارئ الشيخ محمد صديق المنشاوي",
+      "start": "03:13",
+      "durationMinutes": 29
+    },
+    {
+      "id": "prog_c91b0e1d24",
+      "title": "ربط",
+      "start": "03:43",
+      "durationMinutes": 2
+    },
+    {
+      "id": "prog_5aba484bab",
+      "title": "المصحف المرتل للقارئ الشيخ محمد صديق المنشاوي",
+      "start": "03:46",
+      "durationMinutes": 26
+    },
+    {
+      "id": "prog_0ac8b08ee0",
+      "title": "تواشيح دينية",
+      "start": "04:13",
+      "durationMinutes": 5
+    },
+    {
+      "id": "prog_85b0df7c7d",
+      "title": "صلاة الفجر",
+      "start": "04:19",
+      "durationMinutes": 70
+    },
+    {
+      "id": "prog_02c4e33557",
+      "title": "انفصال الموجات",
+      "start": "05:30",
+      "durationMinutes": 1
+    },
+    {
+      "id": "prog_16dc0a1771",
+      "title": "أذكار الصباح",
+      "start": "05:32",
+      "durationMinutes": 1
+    },
+    {
+      "id": "prog_4c143f85f1",
+      "title": "القرآن المجود",
+      "start": "05:34",
+      "durationMinutes": 14
+    },
+    {
+      "id": "prog_e42f74f5d6",
+      "title": "الموجات والشروق",
+      "start": "05:49",
+      "durationMinutes": 3
+    },
+    {
+      "id": "prog_585e527e76",
+      "title": "تسابيح",
+      "start": "05:53",
+      "durationMinutes": 4
+    },
+    {
+      "id": "prog_9e4dddb0ed",
+      "title": "الموجات",
+      "start": "05:58",
+      "durationMinutes": 1
+    },
+    {
+      "id": "prog_5aba484bab",
+      "title": "المصحف المرتل للقارئ الشيخ محمد صديق المنشاوي",
+      "start": "06:00",
+      "durationMinutes": 27
+    },
+    {
+      "id": "prog_c91b0e1d24",
+      "title": "ربط",
+      "start": "06:28",
+      "durationMinutes": 1
+    },
+    {
+      "id": "prog_f2da1d88a4",
+      "title": "بريد الإسلام -ص",
+      "start": "06:30",
+      "durationMinutes": 9
+    },
+    {
+      "id": "prog_4c143f85f1",
+      "title": "القرآن المجود",
+      "start": "06:40",
+      "durationMinutes": 4
+    },
+    {
+      "id": "prog_bd03a26af3",
+      "title": "دلالات في ختام الآيات",
+      "start": "06:45",
+      "durationMinutes": 4
+    },
+    {
+      "id": "prog_45ffc646a1",
+      "title": "حديث الصباح",
+      "start": "06:50",
+      "durationMinutes": 3
+    },
+    {
+      "id": "prog_d2e779e8a1",
+      "title": "الصلاة على النبي صلى الله عليه وسلم",
+      "start": "06:54",
+      "durationMinutes": 1
+    },
+    {
+      "id": "prog_d0aa57eeca",
+      "title": "دعاء الخروج من المنزل",
+      "start": "06:56",
+      "durationMinutes": 1
+    },
+    {
+      "id": "prog_9e4dddb0ed",
+      "title": "الموجات",
+      "start": "06:58",
+      "durationMinutes": 1
+    },
+    {
+      "id": "prog_4c143f85f1",
+      "title": "القرآن المجود",
+      "start": "07:00",
+      "durationMinutes": 29
+    },
+    {
+      "id": "prog_8308a3af3d",
+      "title": "فى ظلال الهدي النبوي",
+      "start": "07:30",
+      "durationMinutes": 9
+    },
+    {
+      "id": "prog_022d90e207",
+      "title": "ابتهال",
+      "start": "07:40",
+      "durationMinutes": 4
+    },
+    {
+      "id": "prog_ace8b04e46",
+      "title": "خواطر الشيخ محمد متولي الشعراوي",
+      "start": "07:45",
+      "durationMinutes": 12
+    },
+    {
+      "id": "prog_5f03889cb6",
+      "title": "دقيقة فقهية",
+      "start": "07:58",
+      "durationMinutes": 1
+    },
+    {
+      "id": "prog_4c143f85f1",
+      "title": "القرآن المجود",
+      "start": "08:00",
+      "durationMinutes": 29
+    },
+    {
+      "id": "prog_5158b8bed9",
+      "title": "أسماء الله الحسنى",
+      "start": "08:30",
+      "durationMinutes": 4
+    },
+    {
+      "id": "prog_27eb897b0c",
+      "title": "عرض لبعض فقرات البرنامج اليومي والتلاوات القرآنية",
+      "start": "08:35",
+      "durationMinutes": 2
+    },
+    {
+      "id": "prog_4c143f85f1",
+      "title": "القرآن المجود",
+      "start": "08:38",
+      "durationMinutes": 14
+    },
+    {
+      "id": "prog_c91b0e1d24",
+      "title": "ربط",
+      "start": "08:53",
+      "durationMinutes": 1
+    },
+    {
+      "id": "prog_23d2e3b4a3",
+      "title": "المصحف المجود",
+      "start": "08:55",
+      "durationMinutes": 35
+    },
+    {
+      "id": "prog_448afda973",
+      "title": "سئل فأجاب",
+      "start": "09:31",
+      "durationMinutes": 2
+    },
+    {
+      "id": "prog_4c143f85f1",
+      "title": "القرآن المجود",
+      "start": "09:34",
+      "durationMinutes": 7
+    },
+    {
+      "id": "prog_3db0154b3c",
+      "title": "ومضة تفسيرية",
+      "start": "09:42",
+      "durationMinutes": 1
+    },
+    {
+      "id": "prog_4c143f85f1",
+      "title": "القرآن المجود",
+      "start": "09:44",
+      "durationMinutes": 13
+    },
+    {
+      "id": "prog_d2e779e8a1",
+      "title": "الصلاة على النبي صلى الله عليه وسلم",
+      "start": "09:58",
+      "durationMinutes": 1
+    },
+    {
+      "id": "prog_5aba484bab",
+      "title": "المصحف المرتل للقارئ الشيخ محمد صديق المنشاوي",
+      "start": "10:00",
+      "durationMinutes": 27
+    },
+    {
+      "id": "prog_c91b0e1d24",
+      "title": "ربط",
+      "start": "10:28",
+      "durationMinutes": 1
+    },
+    {
+      "id": "prog_a2f31aaa38",
+      "title": "من كنوز المعرفة",
+      "start": "10:30",
+      "durationMinutes": 4
+    },
+    {
+      "id": "prog_2de4c41d0c",
+      "title": "قراءة في كتب التفسير",
+      "start": "10:35",
+      "durationMinutes": 9
+    },
+    {
+      "id": "prog_4c143f85f1",
+      "title": "القرآن المجود",
+      "start": "10:45",
+      "durationMinutes": 9
+    },
+    {
+      "id": "prog_64ef4c845a",
+      "title": "من المكتبة الإسلامية",
+      "start": "10:55",
+      "durationMinutes": 9
+    },
+    {
+      "id": "prog_4c143f85f1",
+      "title": "القرآن المجود",
+      "start": "11:05",
+      "durationMinutes": 4
+    },
+    {
+      "id": "prog_81d885699e",
+      "title": "الدين القيم",
+      "start": "11:10",
+      "durationMinutes": 9
+    },
+    {
+      "id": "prog_77ee8f3017",
+      "title": "من أقوال الرسول (صلى الله عليه وسلم)",
+      "start": "11:20",
+      "durationMinutes": 1
+    },
+    {
+      "id": "prog_d2e779e8a1",
+      "title": "الصلاة على النبي صلى الله عليه وسلم",
+      "start": "11:22",
+      "durationMinutes": 1
+    },
+    {
+      "id": "prog_0c0f2c4dc8",
+      "title": "قرآن الظهيرة",
+      "start": "11:24",
+      "durationMinutes": 14
+    },
+    {
+      "id": "prog_022d90e207",
+      "title": "ابتهال",
+      "start": "11:39",
+      "durationMinutes": 4
+    },
+    {
+      "id": "prog_fd7350af2c",
+      "title": "أذان الظهر",
+      "start": "11:44",
+      "durationMinutes": 3
+    },
+    {
+      "id": "prog_456575740f",
+      "title": "دعاء ختم الأذان للشيخ محمد متولي الشعراوي",
+      "start": "11:48",
+      "durationMinutes": 1
+    },
+    {
+      "id": "prog_4c143f85f1",
+      "title": "القرآن المجود",
+      "start": "11:50",
+      "durationMinutes": 8
+    },
+    {
+      "id": "prog_57dad2de12",
+      "title": "كتابات إسلامية",
+      "start": "11:59",
+      "durationMinutes": 4
+    },
+    {
+      "id": "prog_5aba484bab",
+      "title": "المصحف المرتل للقارئ الشيخ محمد صديق المنشاوي",
+      "start": "12:04",
+      "durationMinutes": 27
+    },
+    {
+      "id": "prog_a31abcd361",
+      "title": "طلائع الإيمان",
+      "start": "12:32",
+      "durationMinutes": 9
+    },
+    {
+      "id": "prog_4c143f85f1",
+      "title": "القرآن المجود",
+      "start": "12:42",
+      "durationMinutes": 4
+    },
+    {
+      "id": "prog_6dbffc9116",
+      "title": "الأسرة والمجتمع",
+      "start": "12:47",
+      "durationMinutes": 9
+    },
+    {
+      "id": "prog_4c143f85f1",
+      "title": "القرآن المجود",
+      "start": "12:57",
+      "durationMinutes": 29
+    },
+    {
+      "id": "prog_022d90e207",
+      "title": "ابتهال",
+      "start": "13:27",
+      "durationMinutes": 3
+    },
+    {
+      "id": "prog_4c143f85f1",
+      "title": "القرآن المجود",
+      "start": "13:31",
+      "durationMinutes": 8
+    },
+    {
+      "id": "prog_71d79a420a",
+      "title": "رسالة إلى الشباب",
+      "start": "13:40",
+      "durationMinutes": 4
+    },
+    {
+      "id": "prog_4c143f85f1",
+      "title": "القرآن المجود",
+      "start": "13:45",
+      "durationMinutes": 4
+    },
+    {
+      "id": "prog_448afda973",
+      "title": "سئل فأجاب",
+      "start": "13:50",
+      "durationMinutes": 1
+    },
+    {
+      "id": "prog_77ee8f3017",
+      "title": "من أقوال الرسول (صلى الله عليه وسلم)",
+      "start": "13:52",
+      "durationMinutes": 2
+    },
+    {
+      "id": "prog_d2e779e8a1",
+      "title": "الصلاة على النبي صلى الله عليه وسلم",
+      "start": "13:55",
+      "durationMinutes": 1
+    },
+    {
+      "id": "prog_00facd8096",
+      "title": "تقدمة التلاوة",
+      "start": "13:57",
+      "durationMinutes": 4
+    },
+    {
+      "id": "prog_23d2e3b4a3",
+      "title": "المصحف المجود",
+      "start": "14:02",
+      "durationMinutes": 29
+    },
+    {
+      "id": "prog_022d90e207",
+      "title": "ابتهال",
+      "start": "14:32",
+      "durationMinutes": 2
+    },
+    {
+      "id": "prog_60ffa087bf",
+      "title": "أذان العصر",
+      "start": "14:35",
+      "durationMinutes": 3
+    },
+    {
+      "id": "prog_456575740f",
+      "title": "دعاء ختم الأذان للشيخ محمد متولي الشعراوي",
+      "start": "14:39",
+      "durationMinutes": 1
+    },
+    {
+      "id": "prog_4c143f85f1",
+      "title": "القرآن المجود",
+      "start": "14:41",
+      "durationMinutes": 8
+    },
+    {
+      "id": "prog_5f03889cb6",
+      "title": "دقيقة فقهية",
+      "start": "14:50",
+      "durationMinutes": 1
+    },
+    {
+      "id": "prog_d71cbfc671",
+      "title": "مع القرآن الكريم",
+      "start": "14:52",
+      "durationMinutes": 12
+    },
     {
       "id": "prog_5f537da153",
       "title": "الإسلام والحياة",
