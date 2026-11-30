@@ -15,11 +15,18 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import com.oforomar.radiorecorder.data.Repo
+import com.oforomar.radiorecorder.data.ScheduleSync
 import com.oforomar.radiorecorder.record.Notifier
 import com.oforomar.radiorecorder.schedule.Scheduler
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 
 sealed interface Screen {
     data object Home : Screen
+    data object PickSchedule : Screen
     data class Edit(val programId: Long?) : Screen
     data class Recordings(val programId: Long) : Screen
     data object Settings : Screen
@@ -28,10 +35,12 @@ sealed interface Screen {
 class MainActivity : ComponentActivity() {
     private val openProgram = mutableStateOf<Long?>(null)
     private val resumeTick = mutableIntStateOf(0)
+    private val syncScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         Repo.init(this)
+        ScheduleSync.loadCached(this)
         enableEdgeToEdge()
         readIntent(intent)
         setContent {
@@ -51,6 +60,12 @@ class MainActivity : ComponentActivity() {
         resumeTick.intValue++
         // Cheap and safe: re-arm every alarm, and pick up anything that should be on air now.
         Scheduler.rescheduleAll(this, catchUp = true)
+        syncScope.launch { ScheduleSync.refreshIfStale(applicationContext) }
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        syncScope.cancel()
     }
 
     private fun readIntent(intent: Intent?) {
@@ -74,10 +89,14 @@ private fun AppRoot(openProgram: MutableState<Long?>, resumeTick: Int) {
     when (val s = screen) {
         Screen.Home -> HomeScreen(
             resumeTick = resumeTick,
-            onAdd = { screen = Screen.Edit(null) },
+            onAdd = { screen = Screen.PickSchedule },
             onEdit = { screen = Screen.Edit(it) },
             onRecordings = { screen = Screen.Recordings(it) },
             onSettings = { screen = Screen.Settings },
+        )
+        Screen.PickSchedule -> SchedulePickerScreen(
+            onDone = { screen = Screen.Home },
+            onCustomTime = { screen = Screen.Edit(null) },
         )
         is Screen.Edit -> EditorScreen(programId = s.programId, onDone = { screen = Screen.Home })
         is Screen.Recordings -> RecordingsScreen(programId = s.programId, onBack = { screen = Screen.Home })

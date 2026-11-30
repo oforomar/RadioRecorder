@@ -18,6 +18,10 @@ data class Program(
     val enabled: Boolean = true,
     /** Storage-Access-Framework tree uri of the folder chosen for this program; empty = default Music folder. */
     val folderUri: String = "",
+    /** Non-empty when picked from the daily schedule feed; used to auto-sync time shifts. */
+    val scheduleId: String = "",
+    /** Anchor time slot (minutes since midnight) so repeated titles only match the chosen slot. */
+    val slotMinutes: Int = -1,
 ) {
     fun runsOn(day: DayOfWeek): Boolean = (days and day.bit()) != 0
 
@@ -30,6 +34,8 @@ data class Program(
         .put("days", days)
         .put("enabled", enabled)
         .put("folderUri", folderUri)
+        .put("scheduleId", scheduleId)
+        .put("slotMinutes", slotMinutes)
 
     companion object {
         fun fromJson(o: JSONObject) = Program(
@@ -41,9 +47,27 @@ data class Program(
             days = o.optInt("days", ALL_DAYS),
             enabled = o.optBoolean("enabled", true),
             folderUri = o.optString("folderUri", ""),
+            scheduleId = o.optString("scheduleId", ""),
+            slotMinutes = o.optInt("slotMinutes", -1),
         )
     }
 }
+
+data class ScheduleItem(
+    val id: String,
+    val title: String,
+    val hour: Int,
+    val minute: Int,
+    val durationMin: Int,
+) {
+    val startMinutes: Int get() = hour * 60 + minute
+}
+
+data class ScheduleFeed(
+    val date: String,
+    val updatedAt: String,
+    val programs: List<ScheduleItem>,
+)
 
 enum class RecStatus { OK, PARTIAL, STOPPED, FAILED }
 
