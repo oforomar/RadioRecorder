@@ -34,7 +34,7 @@ object Scheduler {
 
     private const val SYNC_REQUEST_CODE = -1001
     private val CAIRO_ZONE: ZoneId = ZoneId.of("Africa/Cairo")
-    /** Runs ~25–85 min after the daily 22:05 UTC schedule update workflow. */
+    /** Runs daily at 01:30 Cairo time to sync the day's schedule directly from misrquran.gov.eg. */
     private const val SYNC_HOUR_CAIRO = 1
     private const val SYNC_MINUTE_CAIRO = 30
 
