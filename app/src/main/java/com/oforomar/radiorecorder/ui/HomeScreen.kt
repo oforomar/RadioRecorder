@@ -52,6 +52,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -116,8 +117,9 @@ fun HomeScreen(
     }
 
     // Check SAF folder availability off the main thread.
-    val folderProblems by produceState(initialValue = emptySet<Long>(), programs, resumeTick) {
-        value = withContext(Dispatchers.IO) {
+    var folderProblems by remember { mutableStateOf<Set<Long>>(emptySet()) }
+    LaunchedEffect(programs, resumeTick) {
+        folderProblems = withContext(Dispatchers.IO) {
             programs.filter { !Folders.isAvailable(ctx, it.folderUri) }.map { it.id }.toSet()
         }
     }

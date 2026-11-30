@@ -37,7 +37,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -70,9 +69,10 @@ fun RecordingsScreen(programId: Long, player: Player, onBack: () -> Unit) {
     val list = remember(all, programId) { all.filter { it.programId == programId } }
     val program = programs.firstOrNull { it.id == programId }
     val title = program?.name ?: list.firstOrNull()?.programName ?: "التسجيلات"
-    val folderOk by produceState(initialValue = true, program?.folderUri) {
+    var folderOk by remember { mutableStateOf(true) }
+    LaunchedEffect(program?.folderUri) {
         val uri = program?.folderUri.orEmpty()
-        value = if (uri.isEmpty()) true else withContext(Dispatchers.IO) { Folders.isAvailable(ctx, uri) }
+        folderOk = if (uri.isEmpty()) true else withContext(Dispatchers.IO) { Folders.isAvailable(ctx, uri) }
     }
     val location = program?.let {
         (if (folderOk) "تُحفظ في: " else "المجلد المختار غير متاح — تُحفظ مؤقتاً في: ") +
