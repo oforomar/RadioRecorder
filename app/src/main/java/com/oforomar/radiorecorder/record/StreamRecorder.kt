@@ -12,6 +12,7 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.BufferedOutputStream
 import java.io.IOException
+import java.io.OutputStream
 import java.net.UnknownHostException
 import java.net.SocketTimeoutException
 import java.net.UnknownServiceException
@@ -86,10 +87,8 @@ class StreamRecorder(private val ctx: Context, private val client: OkHttpClient)
             ?.apply { setReferenceCounted(false); acquire() }
 
         var gapMs = 0L
-        var disconnectedAt: Long? = null
         var lastError = "تعذّر الاتصال بالإذاعة."
         var lastDetail = ""
-        var attempt = 0
         val url = Repo.streamUrl
 
         try {
@@ -101,60 +100,13 @@ class StreamRecorder(private val ctx: Context, private val client: OkHttpClient)
                 val title = if (req.test) "$TEST_NAME ${req.airDate}" else "${req.name} ${req.airDate}"
                 out.write(Id3.tag(title = title, album = req.name, artist = MediaFiles.ARTIST, year = year))
 
-                while (!s.stopped && System.currentTimeMillis() < s.endAt) {
-                    val attemptStart = System.currentTimeMillis()
-                    var gotData = false
-                    val call = client.newCall(
-                        Request.Builder().url(url)
-                            .header("User-Agent", "RadioRecorder/1.0 (Android)")
-                            .build(),
-                    )
-                    s.call = call
-                    try {
-                        call.execute().use { resp ->
-                            if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}")
-                            val type = resp.body?.contentType()?.toString().orEmpty()
-                            if (type.startsWith("text/") || type.contains("mpegurl", ignoreCase = true)) {
-                                throw IOException("unsupported content type $type")
-                            }
-                            val input = resp.body?.byteStream() ?: throw IOException("empty body")
-                            val buf = ByteArray(16 * 1024)
-                            while (!s.stopped && System.currentTimeMillis() < s.endAt) {
-                                val n = input.read(buf)
-                                if (n < 0) break
-                                if (n == 0) continue
-                                if (!gotData) {
-                                    gotData = true
-                                    s.connected = true
-                                    attempt = 0
-                                    disconnectedAt?.let { gapMs += System.currentTimeMillis() - it }
-                                    disconnectedAt = null
-                                }
-                                out.write(buf, 0, n)
-                                s.bytes += n
-                            }
-                        }
-                    } catch (e: IOException) {
-                        lastError = describe(e)
-                        lastDetail = "${e.javaClass.simpleName}: ${e.message}"
-                    } finally {
-                        s.call = null
-                        s.connected = false
-                    }
-                    out.flush()
-
-                    if (s.stopped || System.currentTimeMillis() >= s.endAt) break
-                    if (disconnectedAt == null) {
-                        disconnectedAt = if (gotData) System.currentTimeMillis() else attemptStart
-                    }
-                    val wait = BACKOFF_MS[minOf(attempt, BACKOFF_MS.lastIndex)]
-                    attempt++
-                    sleepUntil(s, minOf(System.currentTimeMillis() + wait, s.endAt))
-                }
-                out.flush()
+                val result = copyStream(client = client, url = url, session = s, output = out)
+                gapMs = result.gapMs
+                lastError = result.lastError
+                lastDetail = result.lastDetail
             }
         } catch (e: Exception) {
-            lastError = if (e is IOException) describe(e) else "خطأ أثناء الكتابة."
+            lastError = if (e is IOException) describeError(e) else "خطأ أثناء الكتابة."
             lastDetail = "${e.javaClass.simpleName}: ${e.message}"
         } finally {
             runCatching { wifi?.release() }
@@ -162,7 +114,6 @@ class StreamRecorder(private val ctx: Context, private val client: OkHttpClient)
         }
 
         val endedAt = System.currentTimeMillis()
-        disconnectedAt?.let { gapMs += minOf(endedAt, s.endAt) - it }
 
         if (s.bytes < MIN_BYTES) {
             MediaFiles.delete(ctx, created.uri)
@@ -177,11 +128,7 @@ class StreamRecorder(private val ctx: Context, private val client: OkHttpClient)
         }
 
         MediaFiles.publish(ctx, created.uri)
-        val status = when {
-            s.stopped -> RecStatus.STOPPED
-            gapMs > 15_000 -> RecStatus.PARTIAL
-            else -> RecStatus.OK
-        }
+        val status = determineStatus(stopped = s.stopped, gapMs = gapMs)
         val rec = Recording(
             id = recId, programId = req.programId, programName = req.name, uri = uriString,
             fileName = created.fileName, startedAt = startedAt, endedAt = endedAt,
@@ -194,30 +141,109 @@ class StreamRecorder(private val ctx: Context, private val client: OkHttpClient)
         return Outcome(rec, "")
     }
 
-    private fun sleepUntil(s: Session, until: Long) {
-        while (!s.stopped) {
-            val left = until - System.currentTimeMillis()
-            if (left <= 0) return
-            try {
-                Thread.sleep(minOf(left, 500L))
-            } catch (e: InterruptedException) {
-                return
-            }
-        }
-    }
-
-    private fun describe(e: IOException): String = when {
-        e is UnknownHostException -> "لا يوجد اتصال بالإنترنت."
-        e is SocketTimeoutException -> "الاتصال بالإذاعة بطيء أو منقطع."
-        e is UnknownServiceException -> "الهاتف منع الاتصال برابط البث (رابط غير آمن)."
-        e is SSLException -> "تعذّر الاتصال الآمن بخادم الإذاعة."
-        e.message?.startsWith("HTTP") == true -> "رفض خادم الإذاعة الطلب (${e.message})."
-        e.message?.startsWith("unsupported") == true -> "رابط البث لا يعيد صوتاً. راجع الرابط في الإعدادات."
-        else -> "انقطع الاتصال بالإذاعة."
-    }
+    internal data class CopyResult(val gapMs: Long, val lastError: String, val lastDetail: String)
 
     companion object {
         private val BACKOFF_MS = longArrayOf(1_000, 2_000, 5_000, 10_000)
         private const val MIN_BYTES = 32L * 1024
+        private const val PARTIAL_GAP_MS = 15_000L
+
+        internal fun copyStream(
+            client: OkHttpClient,
+            url: String,
+            session: Session,
+            output: OutputStream,
+            nowMs: () -> Long = System::currentTimeMillis,
+            sleepUntil: (Session, Long) -> Unit = ::defaultSleepUntil,
+            backoffMs: LongArray = BACKOFF_MS,
+        ): CopyResult {
+            var gapMs = 0L
+            var disconnectedAt: Long? = null
+            var lastError = "تعذّر الاتصال بالإذاعة."
+            var lastDetail = ""
+            var attempt = 0
+
+            while (!session.stopped && nowMs() < session.endAt) {
+                val attemptStart = nowMs()
+                var gotData = false
+                val call = client.newCall(
+                    Request.Builder().url(url)
+                        .header("User-Agent", "RadioRecorder/1.0 (Android)")
+                        .build(),
+                )
+                session.call = call
+                try {
+                    call.execute().use { resp ->
+                        if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}")
+                        val type = resp.body?.contentType()?.toString().orEmpty()
+                        if (type.startsWith("text/") || type.contains("mpegurl", ignoreCase = true)) {
+                            throw IOException("unsupported content type $type")
+                        }
+                        val input = resp.body?.byteStream() ?: throw IOException("empty body")
+                        val buf = ByteArray(16 * 1024)
+                        while (!session.stopped && nowMs() < session.endAt) {
+                            val n = input.read(buf)
+                            if (n < 0) break
+                            if (n == 0) continue
+                            if (!gotData) {
+                                gotData = true
+                                session.connected = true
+                                attempt = 0
+                                disconnectedAt?.let { gapMs += maxOf(0L, nowMs() - it) }
+                                disconnectedAt = null
+                            }
+                            output.write(buf, 0, n)
+                            session.bytes += n
+                        }
+                    }
+                } catch (e: IOException) {
+                    lastError = describeError(e)
+                    lastDetail = "${e.javaClass.simpleName}: ${e.message}"
+                } finally {
+                    session.call = null
+                    session.connected = false
+                }
+                output.flush()
+
+                if (session.stopped || nowMs() >= session.endAt) break
+                if (disconnectedAt == null) {
+                    disconnectedAt = if (gotData) nowMs() else attemptStart
+                }
+                val wait = backoffMs[minOf(attempt, backoffMs.lastIndex)]
+                attempt++
+                sleepUntil(session, minOf(nowMs() + wait, session.endAt))
+            }
+            output.flush()
+            disconnectedAt?.let { gapMs += maxOf(0L, minOf(nowMs(), session.endAt) - it) }
+            return CopyResult(gapMs = gapMs, lastError = lastError, lastDetail = lastDetail)
+        }
+
+        internal fun determineStatus(stopped: Boolean, gapMs: Long): RecStatus = when {
+            stopped -> RecStatus.STOPPED
+            gapMs > PARTIAL_GAP_MS -> RecStatus.PARTIAL
+            else -> RecStatus.OK
+        }
+
+        internal fun describeError(e: IOException): String = when {
+            e is UnknownHostException -> "لا يوجد اتصال بالإنترنت."
+            e is SocketTimeoutException -> "الاتصال بالإذاعة بطيء أو منقطع."
+            e is UnknownServiceException -> "الهاتف منع الاتصال برابط البث (رابط غير آمن)."
+            e is SSLException -> "تعذّر الاتصال الآمن بخادم الإذاعة."
+            e.message?.startsWith("HTTP") == true -> "رفض خادم الإذاعة الطلب (${e.message})."
+            e.message?.startsWith("unsupported") == true -> "رابط البث لا يعيد صوتاً. راجع الرابط في الإعدادات."
+            else -> "انقطع الاتصال بالإذاعة."
+        }
+
+        private fun defaultSleepUntil(s: Session, until: Long) {
+            while (!s.stopped) {
+                val left = until - System.currentTimeMillis()
+                if (left <= 0) return
+                try {
+                    Thread.sleep(minOf(left, 500L))
+                } catch (e: InterruptedException) {
+                    return
+                }
+            }
+        }
     }
 }

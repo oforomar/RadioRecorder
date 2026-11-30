@@ -109,8 +109,8 @@ object Scheduler {
         scheduleDailySync(ctx)
     }
 
-    fun hasSyncedPrograms(): Boolean =
-        Repo.programs.value.any { it.enabled && it.scheduleId.isNotEmpty() }
+    fun hasSyncedPrograms(programs: List<Program> = Repo.programs.value): Boolean =
+        programs.any { it.enabled && it.scheduleId.isNotEmpty() }
 
     /** Next 01:30 Africa/Cairo strictly more than 1 minute after [from]. */
     fun nextSyncAt(from: Long = System.currentTimeMillis()): Long {

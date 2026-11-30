@@ -1,0 +1,18 @@
+[
+  {
+    "id": 1,
+    "name": "حديث الصباح",
+    "hour": 7,
+    "minute": 30,
+    "durationMin": 30
+  },
+  {
+    "id": 2,
+    "name": "بريد الإسلام",
+    "hour": 15,
+    "minute": 5,
+    "durationMin": 45,
+    "days": 62,
+    "enabled": false
+  }
+]

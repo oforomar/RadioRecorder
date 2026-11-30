@@ -98,7 +98,8 @@ object Folders {
     const val PROVIDER = "com.android.externalstorage.documents"
 
     /** Folder picker starts in Music when nothing is chosen yet. */
-    val musicInitialUri: Uri = DocumentsContract.buildDocumentUri(PROVIDER, "primary:${Environment.DIRECTORY_MUSIC}")
+    val musicInitialUri: Uri
+        get() = DocumentsContract.buildDocumentUri(PROVIDER, "primary:${Environment.DIRECTORY_MUSIC}")
 
     /** Only real folders on the phone or SD card — not cloud providers, which can't take a live recording. */
     fun isSupported(tree: Uri) = tree.authority == PROVIDER

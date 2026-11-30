@@ -1,0 +1,22 @@
+[
+  {
+    "id": 10,
+    "programId": 1,
+    "programName": "حديث الصباح",
+    "uri": "content://media/external/audio/media/42",
+    "fileName": "حديث الصباح 2026-10-18.mp3",
+    "startedAt": 1760760000000,
+    "endedAt": 1760761800000,
+    "bytes": 4500000,
+    "gapSec": 0,
+    "status": "OK"
+  },
+  {
+    "id": 11,
+    "programId": 2,
+    "programName": "بريد الإسلام",
+    "startedAt": 1760790000000,
+    "endedAt": 1760792700000,
+    "status": "FUTURE_UNKNOWN_STATUS"
+  }
+]

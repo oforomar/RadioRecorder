@@ -120,12 +120,8 @@ fun SchedulePickerScreen(
         if (q.isEmpty()) list else list.filter { it.title.contains(q, ignoreCase = true) }
     }
 
-    fun matchingProgram(item: ScheduleItem): Program? = savedPrograms.firstOrNull { p ->
-        val sameTitle = (p.scheduleId.isNotEmpty() && p.scheduleId == item.id) || p.name == item.title
-        if (!sameTitle) return@firstOrNull false
-        val anchor = if (p.slotMinutes >= 0) p.slotMinutes else p.hour * 60 + p.minute
-        ScheduleSync.circularMinuteDiff(anchor, item.startMinutes) <= 60
-    }
+    fun matchingProgram(item: ScheduleItem): Program? =
+        ScheduleSync.findMatchingProgram(savedPrograms, item)
 
     fun openConfirm(item: ScheduleItem) {
         val existing = matchingProgram(item)

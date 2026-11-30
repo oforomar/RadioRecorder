@@ -2,6 +2,7 @@ package com.oforomar.radiorecorder.data
 
 import android.content.Context
 import android.util.AtomicFile
+import com.oforomar.radiorecorder.model.Program
 import com.oforomar.radiorecorder.model.ScheduleFeed
 import com.oforomar.radiorecorder.model.ScheduleItem
 import com.oforomar.radiorecorder.schedule.Scheduler
@@ -72,20 +73,7 @@ object ScheduleSync {
         val appCtx = ctx.applicationContext
         loadCached(appCtx)
         runCatching {
-            val req = Request.Builder()
-                .url(SCHEDULE_URL)
-                .post("{}".toRequestBody(JSON_MEDIA_TYPE))
-                .header("Accept", "application/json")
-                .header("Origin", "https://misrquran.gov.eg")
-                .header("Referer", "https://misrquran.gov.eg/")
-                .header("User-Agent", "Mozilla/5.0 (compatible; RadioRecorder/1.0)")
-                .build()
-            val body = client.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) error("HTTP ${resp.code}")
-                resp.body?.string() ?: error("Empty response")
-            }
-            val parsed = parseApiFeed(body)
-            if (parsed.programs.isEmpty()) error("Empty schedule")
+            val parsed = fetchFeed()
             saveCache(appCtx, serializeFeed(parsed))
             _feed.value = parsed
             lastRefreshMs = System.currentTimeMillis()
@@ -94,29 +82,70 @@ object ScheduleSync {
         }
     }
 
+    internal fun fetchFeed(
+        httpClient: OkHttpClient = client,
+        url: String = SCHEDULE_URL,
+        fallbackDate: LocalDate = LocalDate.now(CAIRO_ZONE),
+        now: Instant = Instant.now(),
+    ): ScheduleFeed {
+        val req = Request.Builder()
+            .url(url)
+            .post("{}".toRequestBody(JSON_MEDIA_TYPE))
+            .header("Accept", "application/json")
+            .header("Origin", "https://misrquran.gov.eg")
+            .header("Referer", "https://misrquran.gov.eg/")
+            .header("User-Agent", "Mozilla/5.0 (compatible; RadioRecorder/1.0)")
+            .build()
+        val body = httpClient.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) error("HTTP ${resp.code}")
+            resp.body?.string() ?: error("Empty response")
+        }
+        val parsed = parseApiFeed(body, fallbackDate = fallbackDate, now = now)
+        if (parsed.programs.isEmpty()) error("Empty schedule")
+        return parsed
+    }
+
     private fun applyToPrograms(ctx: Context, feed: ScheduleFeed) {
         Repo.init(ctx)
-        Repo.programs.value.forEach { p ->
-            if (p.scheduleId.isEmpty()) return@forEach
+        computeProgramUpdates(Repo.programs.value, feed).forEach { updated ->
+            val saved = Repo.upsert(updated)
+            Scheduler.schedule(ctx, saved, catchUp = true)
+        }
+    }
+
+    /** Returns updated copies for synced programs whose matched time slot shifted within ±90 minutes. */
+    internal fun computeProgramUpdates(programs: List<Program>, feed: ScheduleFeed): List<Program> =
+        programs.mapNotNull { p ->
+            if (p.scheduleId.isEmpty()) return@mapNotNull null
             val candidates = feed.programs.filter { it.id == p.scheduleId || it.title == p.name }
-            if (candidates.isEmpty()) return@forEach
+            if (candidates.isEmpty()) return@mapNotNull null
 
             val anchor = if (p.slotMinutes >= 0) p.slotMinutes else p.hour * 60 + p.minute
-            val best = candidates.minByOrNull { circularMinuteDiff(anchor, it.startMinutes) } ?: return@forEach
-            if (circularMinuteDiff(anchor, best.startMinutes) > MAX_SLOT_DRIFT_MIN) return@forEach
+            val best = candidates.minByOrNull { circularMinuteDiff(anchor, it.startMinutes) } ?: return@mapNotNull null
+            if (circularMinuteDiff(anchor, best.startMinutes) > MAX_SLOT_DRIFT_MIN) return@mapNotNull null
 
             if (best.hour != p.hour || best.minute != p.minute || best.durationMin != p.durationMin) {
-                val updated = Repo.upsert(
-                    p.copy(
-                        hour = best.hour,
-                        minute = best.minute,
-                        durationMin = best.durationMin,
-                        slotMinutes = best.startMinutes,
-                    ),
+                p.copy(
+                    hour = best.hour,
+                    minute = best.minute,
+                    durationMin = best.durationMin,
+                    slotMinutes = best.startMinutes,
                 )
-                Scheduler.schedule(ctx, updated, catchUp = true)
+            } else {
+                null
             }
         }
+
+    /** Finds an already-saved program representing the same title/schedule ID and time slot. */
+    fun findMatchingProgram(
+        programs: List<Program>,
+        item: ScheduleItem,
+        maxDriftMin: Int = 60,
+    ): Program? = programs.firstOrNull { p ->
+        val sameTitle = (p.scheduleId.isNotEmpty() && p.scheduleId == item.id) || p.name == item.title
+        if (!sameTitle) return@firstOrNull false
+        val anchor = if (p.slotMinutes >= 0) p.slotMinutes else p.hour * 60 + p.minute
+        circularMinuteDiff(anchor, item.startMinutes) <= maxDriftMin
     }
 
     fun circularMinuteDiff(a: Int, b: Int): Int {
@@ -124,7 +153,11 @@ object ScheduleSync {
         return min(diff, 1440 - diff)
     }
 
-    private fun parseApiFeed(raw: String): ScheduleFeed {
+    internal fun parseApiFeed(
+        raw: String,
+        fallbackDate: LocalDate = LocalDate.now(CAIRO_ZONE),
+        now: Instant = Instant.now(),
+    ): ScheduleFeed {
         val root = JSONObject(raw)
         if (!root.optBoolean("isSuccess", false)) error("API reported failure")
         val arr = root.optJSONArray("data") ?: error("Missing schedule data")
@@ -165,13 +198,13 @@ object ScheduleSync {
 
         items.sortBy { it.startMinutes }
         return ScheduleFeed(
-            date = apiDate ?: LocalDate.now(CAIRO_ZONE).toString(),
-            updatedAt = Instant.now().toString(),
+            date = apiDate ?: fallbackDate.toString(),
+            updatedAt = now.toString(),
             programs = items,
         )
     }
 
-    private fun parseApiTimeMinutes(value: String): Int? {
+    internal fun parseApiTimeMinutes(value: String): Int? {
         val m = API_TIME_RE.matchEntire(value.trim()) ?: return null
         val hour = m.groupValues[1].toIntOrNull() ?: return null
         val minute = m.groupValues[2].toIntOrNull() ?: return null
@@ -185,7 +218,7 @@ object ScheduleSync {
         return hour24 * 60 + minute
     }
 
-    private fun makeProgramId(normalizedTitle: String): String {
+    internal fun makeProgramId(normalizedTitle: String): String {
         val digest = MessageDigest.getInstance("SHA-1").digest(normalizedTitle.toByteArray(Charsets.UTF_8))
         val sb = StringBuilder(15).append("prog_")
         for (i in 0 until 5) {
@@ -194,7 +227,7 @@ object ScheduleSync {
         return sb.toString()
     }
 
-    private fun serializeFeed(feed: ScheduleFeed): String {
+    internal fun serializeFeed(feed: ScheduleFeed): String {
         val arr = JSONArray()
         feed.programs.forEach { item ->
             arr.put(
@@ -212,7 +245,7 @@ object ScheduleSync {
             .toString()
     }
 
-    private fun parseCachedFeed(raw: String): ScheduleFeed {
+    internal fun parseCachedFeed(raw: String): ScheduleFeed {
         val root = JSONObject(raw)
         val arr = root.getJSONArray("programs")
         val list = mutableListOf<ScheduleItem>()
