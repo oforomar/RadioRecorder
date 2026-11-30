@@ -109,7 +109,7 @@ def fetch_rendered_text(url: str, timeout_ms: int = 30000) -> str:
     with sync_playwright() as p:
         browser = p.chromium.launch(headless=True)
         try:
-            page = browser.new_page(locale="ar-EG")
+            page = browser.new_page(locale="ar-EG", timezone_id="Africa/Cairo")
             page.goto(url, wait_until="networkidle", timeout=timeout_ms)
             page.wait_for_selector("text=فقرات اليوم", timeout=timeout_ms)
             return page.inner_text("body")

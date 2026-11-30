@@ -26,10 +26,17 @@ import java.time.ZonedDateTime
  */
 object Scheduler {
     const val ACTION_FIRE = "com.oforomar.radiorecorder.FIRE"
+    const val ACTION_SYNC_SCHEDULE = "com.oforomar.radiorecorder.SYNC_SCHEDULE"
     const val EXTRA_ID = "id"
     const val EXTRA_START = "start"
     const val EXTRA_END = "end"
     const val EXTRA_AIR_DATE = "air_date"
+
+    private const val SYNC_REQUEST_CODE = -1001
+    private val CAIRO_ZONE: ZoneId = ZoneId.of("Africa/Cairo")
+    /** Runs ~25–85 min after the daily 22:05 UTC schedule update workflow. */
+    private const val SYNC_HOUR_CAIRO = 1
+    private const val SYNC_MINUTE_CAIRO = 30
 
     data class Occurrence(val airDate: LocalDate, val startAt: Long, val endAt: Long)
 
@@ -71,6 +78,7 @@ object Scheduler {
         val occ = nextOccurrence(p, from, catchUp && !RecorderState.isActive(p.id))
         if (occ == null) {
             cancel(ctx, p.id)
+            if (p.scheduleId.isNotEmpty()) scheduleDailySync(ctx)
             return null
         }
         val now = System.currentTimeMillis()
@@ -92,11 +100,48 @@ object Scheduler {
         } catch (e: SecurityException) {
             am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, operation)
         }
+        if (p.scheduleId.isNotEmpty()) scheduleDailySync(ctx)
         return occ
     }
 
     fun rescheduleAll(ctx: Context, catchUp: Boolean) {
         Repo.programs.value.forEach { schedule(ctx, it, catchUp) }
+        scheduleDailySync(ctx)
+    }
+
+    fun hasSyncedPrograms(): Boolean =
+        Repo.programs.value.any { it.enabled && it.scheduleId.isNotEmpty() }
+
+    /** Next 01:30 Africa/Cairo strictly more than 1 minute after [from]. */
+    fun nextSyncAt(from: Long = System.currentTimeMillis()): Long {
+        val nowCairo = Instant.ofEpochMilli(from).atZone(CAIRO_ZONE)
+        var target = nowCairo.toLocalDate()
+            .atTime(SYNC_HOUR_CAIRO, SYNC_MINUTE_CAIRO)
+            .atZone(CAIRO_ZONE)
+        if (target.toInstant().toEpochMilli() <= from + 60_000L) {
+            target = target.plusDays(1)
+        }
+        return target.toInstant().toEpochMilli()
+    }
+
+    /** Arms a silent daily background alarm to sync schedule.json when any synced program is enabled. */
+    fun scheduleDailySync(ctx: Context, from: Long = System.currentTimeMillis()) {
+        if (!hasSyncedPrograms()) {
+            cancelDailySync(ctx)
+            return
+        }
+        val triggerAt = nextSyncAt(from)
+        val am = ctx.getSystemService(AlarmManager::class.java)
+        am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, syncPendingIntent(ctx))
+    }
+
+    fun cancelDailySync(ctx: Context) {
+        val pi = PendingIntent.getBroadcast(
+            ctx, SYNC_REQUEST_CODE, syncIntent(ctx),
+            PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE,
+        ) ?: return
+        ctx.getSystemService(AlarmManager::class.java).cancel(pi)
+        pi.cancel()
     }
 
     fun cancel(ctx: Context, programId: Long) {
@@ -124,4 +169,15 @@ object Scheduler {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
     }
+
+    private fun syncIntent(ctx: Context) =
+        Intent(ctx, AlarmReceiver::class.java)
+            .setAction(ACTION_SYNC_SCHEDULE)
+            .setData(Uri.parse("radiorecorder://sync/daily"))
+
+    private fun syncPendingIntent(ctx: Context): PendingIntent =
+        PendingIntent.getBroadcast(
+            ctx, SYNC_REQUEST_CODE, syncIntent(ctx),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
 }

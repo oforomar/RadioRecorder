@@ -4,15 +4,27 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import com.oforomar.radiorecorder.data.Repo
+import com.oforomar.radiorecorder.data.ScheduleSync
 import com.oforomar.radiorecorder.record.Notifier
 import com.oforomar.radiorecorder.record.RecordRequest
 import com.oforomar.radiorecorder.record.RecorderService
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import java.time.LocalDate
 
-/** Fires at a program's start time: arms the next airing, then starts recording this one. */
+/** Fires at a program's start time (or daily schedule sync): arms the next alarm, then executes. */
 class AlarmReceiver : BroadcastReceiver() {
     override fun onReceive(ctx: Context, intent: Intent) {
-        if (intent.action != Scheduler.ACTION_FIRE) return
+        when (intent.action) {
+            Scheduler.ACTION_FIRE -> handleFire(ctx, intent)
+            Scheduler.ACTION_SYNC_SCHEDULE -> handleSyncSchedule(ctx)
+        }
+    }
+
+    private fun handleFire(ctx: Context, intent: Intent) {
         Repo.init(ctx)
         val id = intent.getLongExtra(Scheduler.EXTRA_ID, -1L)
         val start = intent.getLongExtra(Scheduler.EXTRA_START, 0L)
@@ -35,6 +47,27 @@ class AlarmReceiver : BroadcastReceiver() {
                 test = false, folderUri = program.folderUri,
             ),
         )
+    }
+
+    private fun handleSyncSchedule(ctx: Context) {
+        val appCtx = ctx.applicationContext
+        Repo.init(appCtx)
+        if (!Scheduler.hasSyncedPrograms()) {
+            Scheduler.cancelDailySync(appCtx)
+            return
+        }
+        // Arm tomorrow's sync first so a network error never breaks the daily chain.
+        Scheduler.scheduleDailySync(appCtx)
+        val pendingResult = goAsync()
+        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+            try {
+                withTimeoutOrNull(9_000L) {
+                    ScheduleSync.refresh(appCtx)
+                }
+            } finally {
+                pendingResult.finish()
+            }
+        }
     }
 }
 

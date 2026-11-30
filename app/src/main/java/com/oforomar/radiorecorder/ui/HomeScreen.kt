@@ -231,6 +231,7 @@ fun HomeScreen(
                     RecorderService.stop(ctx, p.id)
                     Scheduler.cancel(ctx, p.id)
                     Repo.deleteProgram(p.id)
+                    Scheduler.scheduleDailySync(ctx)
                     Folders.releaseUnused(ctx)
                     deleteFor = null
                 }) { Text("حذف", color = MaterialTheme.colorScheme.error) }
