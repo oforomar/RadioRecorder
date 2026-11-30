@@ -3,6 +3,10 @@ name: Build APK
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - "schedule.json"
+      - "scripts/**"
+      - ".github/workflows/update-schedule.yml"
   workflow_dispatch:
 
 permissions:
