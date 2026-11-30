@@ -1,0 +1,278 @@
+{
+  "date": "2026-11-30",
+  "updatedAt": "2026-11-30T13:32:37+02:00",
+  "timezone": "Africa/Cairo",
+  "source": "https://misrquran.gov.eg/",
+  "programs": [
+    {
+      "id": "prog_5f537da153",
+      "title": "الإسلام والحياة",
+      "start": "15:05",
+      "durationMinutes": 48
+    },
+    {
+      "id": "prog_930d3e0a90",
+      "title": "ليعلموا",
+      "start": "15:54",
+      "durationMinutes": 4
+    },
+    {
+      "id": "prog_4c143f85f1",
+      "title": "القرآن المجود",
+      "start": "15:59",
+      "durationMinutes": 4
+    },
+    {
+      "id": "prog_7ba9156b5c",
+      "title": "أذكار المساء",
+      "start": "16:04",
+      "durationMinutes": 1
+    },
+    {
+      "id": "prog_77ee8f3017",
+      "title": "من أقوال الرسول (صلى الله عليه وسلم)",
+      "start": "16:06",
+      "durationMinutes": 1
+    },
+    {
+      "id": "prog_d2e779e8a1",
+      "title": "الصلاة على النبي صلى الله عليه وسلم",
+      "start": "16:08",
+      "durationMinutes": 1
+    },
+    {
+      "id": "prog_022d90e207",
+      "title": "ابتهال",
+      "start": "16:10",
+      "durationMinutes": 2
+    },
+    {
+      "id": "prog_4e0112a030",
+      "title": "قرآن المغرب",
+      "start": "16:13",
+      "durationMinutes": 41
+    },
+    {
+      "id": "prog_bd86a8ef42",
+      "title": "أذان المغرب",
+      "start": "16:55",
+      "durationMinutes": 3
+    },
+    {
+      "id": "prog_456575740f",
+      "title": "دعاء ختم الأذان للشيخ محمد متولي الشعراوي",
+      "start": "16:59",
+      "durationMinutes": 1
+    },
+    {
+      "id": "prog_4c143f85f1",
+      "title": "القرآن المجود",
+      "start": "17:01",
+      "durationMinutes": 13
+    },
+    {
+      "id": "prog_5158b8bed9",
+      "title": "أسماء الله الحسنى",
+      "start": "17:15",
+      "durationMinutes": 4
+    },
+    {
+      "id": "prog_d6da0b6826",
+      "title": "علوم السنة",
+      "start": "17:20",
+      "durationMinutes": 9
+    },
+    {
+      "id": "prog_5aba484bab",
+      "title": "المصحف المرتل للقارئ الشيخ محمد صديق المنشاوي",
+      "start": "17:30",
+      "durationMinutes": 28
+    },
+    {
+      "id": "prog_9cfe09ef7c",
+      "title": "لغة القرآن",
+      "start": "17:59",
+      "durationMinutes": 9
+    },
+    {
+      "id": "prog_eb5f66ecf8",
+      "title": "قيم وسلوكيات",
+      "start": "18:09",
+      "durationMinutes": 1
+    },
+    {
+      "id": "prog_022d90e207",
+      "title": "ابتهال",
+      "start": "18:11",
+      "durationMinutes": 5
+    },
+    {
+      "id": "prog_e1539f264a",
+      "title": "أذان العشاء",
+      "start": "18:17",
+      "durationMinutes": 3
+    },
+    {
+      "id": "prog_456575740f",
+      "title": "دعاء ختم الأذان للشيخ محمد متولي الشعراوي",
+      "start": "18:21",
+      "durationMinutes": 1
+    },
+    {
+      "id": "prog_4c143f85f1",
+      "title": "القرآن المجود",
+      "start": "18:23",
+      "durationMinutes": 28
+    },
+    {
+      "id": "prog_57dad2de12",
+      "title": "كتابات إسلامية",
+      "start": "18:52",
+      "durationMinutes": 4
+    },
+    {
+      "id": "prog_4c143f85f1",
+      "title": "القرآن المجود",
+      "start": "18:57",
+      "durationMinutes": 8
+    },
+    {
+      "id": "prog_1f7e2c18ee",
+      "title": "المصحف المعلم",
+      "start": "19:06",
+      "durationMinutes": 9
+    },
+    {
+      "id": "prog_3db0154b3c",
+      "title": "ومضة تفسيرية",
+      "start": "19:16",
+      "durationMinutes": 2
+    },
+    {
+      "id": "prog_c91b0e1d24",
+      "title": "ربط",
+      "start": "19:19",
+      "durationMinutes": 2
+    },
+    {
+      "id": "prog_00facd8096",
+      "title": "تقدمة التلاوة",
+      "start": "19:22",
+      "durationMinutes": 4
+    },
+    {
+      "id": "prog_16dbc232f2",
+      "title": "المصحف المرتل للقارئ الشيخ محمود خليل الحصري",
+      "start": "19:27",
+      "durationMinutes": 29
+    },
+    {
+      "id": "prog_83dc4bb31a",
+      "title": "الدين المعاملة",
+      "start": "19:57",
+      "durationMinutes": 9
+    },
+    {
+      "id": "prog_bd80dead98",
+      "title": "حديث ديني",
+      "start": "20:07",
+      "durationMinutes": 4
+    },
+    {
+      "id": "prog_72fad38d49",
+      "title": "برامج خاصة",
+      "start": "20:12",
+      "durationMinutes": 28
+    },
+    {
+      "id": "prog_c91b0e1d24",
+      "title": "ربط",
+      "start": "20:41",
+      "durationMinutes": 1
+    },
+    {
+      "id": "prog_00facd8096",
+      "title": "تقدمة التلاوة",
+      "start": "20:43",
+      "durationMinutes": 4
+    },
+    {
+      "id": "prog_39e9074167",
+      "title": "المصحف المرتل للقارئ الشيخ عبد الباسط عبد الصمد",
+      "start": "20:48",
+      "durationMinutes": 24
+    },
+    {
+      "id": "prog_c91b0e1d24",
+      "title": "ربط",
+      "start": "21:13",
+      "durationMinutes": 1
+    },
+    {
+      "id": "prog_4c143f85f1",
+      "title": "القرآن المجود",
+      "start": "21:15",
+      "durationMinutes": 11
+    },
+    {
+      "id": "prog_eb5f66ecf8",
+      "title": "قيم وسلوكيات",
+      "start": "21:27",
+      "durationMinutes": 1
+    },
+    {
+      "id": "prog_5aba484bab",
+      "title": "المصحف المرتل للقارئ الشيخ محمد صديق المنشاوي",
+      "start": "21:29",
+      "durationMinutes": 30
+    },
+    {
+      "id": "prog_9e4dddb0ed",
+      "title": "الموجات",
+      "start": "22:00",
+      "durationMinutes": 1
+    },
+    {
+      "id": "prog_94f1b17943",
+      "title": "بريد الإسلام",
+      "start": "22:02",
+      "durationMinutes": 9
+    },
+    {
+      "id": "prog_022d90e207",
+      "title": "ابتهال",
+      "start": "22:12",
+      "durationMinutes": 2
+    },
+    {
+      "id": "prog_9f5dbbb0bb",
+      "title": "الأمسية الدينية",
+      "start": "22:15",
+      "durationMinutes": 44
+    },
+    {
+      "id": "prog_2f7b5aed39",
+      "title": "قطوف من حدائق الإيمان - م",
+      "start": "23:00",
+      "durationMinutes": 9
+    },
+    {
+      "id": "prog_022d90e207",
+      "title": "ابتهال",
+      "start": "23:10",
+      "durationMinutes": 4
+    },
+    {
+      "id": "prog_3fc076f7f1",
+      "title": "قرآن السهرة",
+      "start": "23:15",
+      "durationMinutes": 42
+    },
+    {
+      "id": "prog_9e4dddb0ed",
+      "title": "الموجات",
+      "start": "23:58",
+      "durationMinutes": 1
+    }
+  ]
+}
