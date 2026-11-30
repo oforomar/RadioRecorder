@@ -10,6 +10,7 @@ import kotlinx.coroutines.flow.StateFlow
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.util.concurrent.Executors
 
 /**
  * All app state lives here: programs and recordings as small JSON files,
@@ -22,6 +23,8 @@ object Repo {
     private lateinit var app: Context
     private lateinit var prefs: SharedPreferences
     private val lock = Any()
+    private val io = Executors.newSingleThreadExecutor { r -> Thread(r, "repo-io").apply { isDaemon = true } }
+    private var nextIdValue: Long = 1L
 
     private val _programs = MutableStateFlow<List<Program>>(emptyList())
     val programs: StateFlow<List<Program>> = _programs
@@ -29,14 +32,20 @@ object Repo {
     private val _recordings = MutableStateFlow<List<Recording>>(emptyList())
     val recordings: StateFlow<List<Recording>> = _recordings
 
-    fun init(context: Context) {
+    fun init(context: Context) = synchronized(lock) {
         if (::app.isInitialized) return
         app = context.applicationContext
         prefs = app.getSharedPreferences("settings", Context.MODE_PRIVATE)
+        nextIdValue = prefs.getLong("next_id", 1L)
         _programs.value = readArray("programs.json").map { Program.fromJson(it) }
             .sortedWith(compareBy({ it.hour }, { it.minute }))
         _recordings.value = readArray("recordings.json").map { Recording.fromJson(it) }
             .sortedByDescending { it.startedAt }
+    }
+
+    /** Runs a quick storage/SAF maintenance task off the main thread in FIFO order. */
+    internal fun runIo(task: () -> Unit) {
+        io.execute(task)
     }
 
     // ---------- programs ----------
@@ -125,8 +134,9 @@ object Repo {
         prefs.edit().putLong("handled_$programId", endAt).apply()
 
     fun newId(): Long = synchronized(lock) {
-        val next = prefs.getLong("next_id", 1L)
-        prefs.edit().putLong("next_id", next + 1).commit()
+        val next = nextIdValue
+        nextIdValue = next + 1
+        prefs.edit().putLong("next_id", nextIdValue).apply()
         next
     }
 
@@ -140,13 +150,16 @@ object Repo {
     }.getOrDefault(emptyList())
 
     private fun writeArray(name: String, items: List<JSONObject>) {
-        val f = AtomicFile(File(app.filesDir, name))
-        val out = f.startWrite()
-        try {
-            out.write(JSONArray(items).toString().toByteArray(Charsets.UTF_8))
-            f.finishWrite(out)
-        } catch (e: Exception) {
-            f.failWrite(out)
+        val bytes = JSONArray(items).toString().toByteArray(Charsets.UTF_8)
+        io.execute {
+            val f = AtomicFile(File(app.filesDir, name))
+            val out = f.startWrite()
+            try {
+                out.write(bytes)
+                f.finishWrite(out)
+            } catch (e: Exception) {
+                f.failWrite(out)
+            }
         }
     }
 }

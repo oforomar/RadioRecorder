@@ -66,6 +66,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.oforomar.radiorecorder.data.ProgramActions
 import com.oforomar.radiorecorder.data.Repo
 import com.oforomar.radiorecorder.model.Program
 import com.oforomar.radiorecorder.record.Folders
@@ -75,12 +76,13 @@ import com.oforomar.radiorecorder.record.TEST_ID
 import com.oforomar.radiorecorder.schedule.Scheduler
 import com.oforomar.radiorecorder.util.Ar
 import com.oforomar.radiorecorder.util.Health
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.time.Instant
 import java.time.ZoneId
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HomeScreen(
     resumeTick: Int,
@@ -113,25 +115,118 @@ fun HomeScreen(
         healthRefresh++
     }
 
-    // Programs whose chosen folder was deleted or lost its permission.
-    val folderProblems = remember(programs, resumeTick) {
-        programs.filter { !Folders.isAvailable(ctx, it.folderUri) }.map { it.id }.toSet()
+    // Check SAF folder availability off the main thread.
+    val folderProblems by produceState(initialValue = emptySet<Long>(), programs, resumeTick) {
+        value = withContext(Dispatchers.IO) {
+            programs.filter { !Folders.isAvailable(ctx, it.folderUri) }.map { it.id }.toSet()
+        }
+    }
+
+    val recordingCounts = remember(recordings) {
+        recordings.asSequence().filter { it.uri.isNotEmpty() }.groupingBy { it.programId }.eachCount()
+    }
+    val nextLabels = remember(programs, now) {
+        val today = Instant.ofEpochMilli(now).atZone(ZoneId.systemDefault()).toLocalDate()
+        programs.associate { p ->
+            val occ = if (p.enabled) Scheduler.nextOccurrence(p, now, catchUp = false) else null
+            p.id to ProgramActions.formatNextRecordingLabel(p, occ, today)
+        }
     }
 
     var timeEditFor by remember { mutableStateOf<Program?>(null) }
     var deleteFor by remember { mutableStateOf<Program?>(null) }
 
-    fun announce(p: Program) {
-        val occ = Scheduler.schedule(ctx, p, catchUp = true)
-        val msg = when {
-            !p.enabled -> "تم إيقاف «${p.name}»"
-            occ == null -> "لا توجد أيام محددة لـ«${p.name}»"
-            occ.startAt <= System.currentTimeMillis() + 5_000 -> "البرنامج على الهواء الآن — بدأ التسجيل"
-            else -> "سيُسجَّل «${p.name}» ${Ar.relativeDay(occ.airDate)} الساعة ${Ar.time(p.hour, p.minute)}"
-        }
-        scope.launch { snackbar.showSnackbar(msg) }
+    HomeContent(
+        programs = programs,
+        recordingCounts = recordingCounts,
+        nextLabels = nextLabels,
+        active = active,
+        issues = issues,
+        folderProblems = folderProblems,
+        testRunning = active.containsKey(TEST_ID),
+        snackbar = snackbar,
+        onAdd = onAdd,
+        onSettings = onSettings,
+        onFixIssue = { issue ->
+            if (issue == Health.Issue.NOTIFICATIONS && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            } else {
+                Health.fix(ctx, issue)
+            }
+        },
+        onAutostartDone = {
+            Repo.autostartAcknowledged = true
+            healthRefresh++
+        },
+        onTimeClick = { timeEditFor = it },
+        onToggle = { program, enabled ->
+            val msg = ProgramActions.toggleEnabled(ctx, program, enabled)
+            scope.launch { snackbar.showSnackbar(msg) }
+        },
+        onStop = { RecorderService.stop(ctx, it) },
+        onRecordings = onRecordings,
+        onEdit = onEdit,
+        onDelete = { deleteFor = it },
+        onTest = { RecorderService.startTest(ctx) },
+    )
+
+    timeEditFor?.let { p ->
+        TimePickerDialog(
+            hour = p.hour,
+            minute = p.minute,
+            title = "موعد «${p.name}»",
+            onDismiss = { timeEditFor = null },
+            onConfirm = { h, m ->
+                timeEditFor = null
+                val msg = ProgramActions.updateTime(ctx, p, h, m)
+                scope.launch { snackbar.showSnackbar(msg) }
+            },
+        )
     }
 
+    deleteFor?.let { p ->
+        AlertDialog(
+            onDismissRequest = { deleteFor = null },
+            title = { Text("حذف «${p.name}»؟") },
+            text = { Text("لن يُسجَّل هذا البرنامج بعد الآن. التسجيلات المحفوظة تبقى في مجلد الموسيقى.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    ProgramActions.deleteProgram(ctx, p.id)
+                    deleteFor = null
+                }) { Text("حذف", color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = { TextButton(onClick = { deleteFor = null }) { Text("إلغاء") } },
+        )
+    }
+
+    testResult?.let { r ->
+        TestResultDialog(r = r, onClose = { RecorderState.clearTest() })
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun HomeContent(
+    programs: List<Program>,
+    recordingCounts: Map<Long, Int>,
+    nextLabels: Map<Long, String>,
+    active: Map<Long, RecorderState.Active>,
+    issues: List<Health.Issue>,
+    folderProblems: Set<Long>,
+    testRunning: Boolean,
+    snackbar: SnackbarHostState,
+    onAdd: () -> Unit,
+    onSettings: () -> Unit,
+    onFixIssue: (Health.Issue) -> Unit,
+    onAutostartDone: () -> Unit,
+    onTimeClick: (Program) -> Unit,
+    onToggle: (Program, Boolean) -> Unit,
+    onStop: (Long) -> Unit,
+    onRecordings: (Long) -> Unit,
+    onEdit: (Long) -> Unit,
+    onDelete: (Program) -> Unit,
+    onTest: () -> Unit,
+) {
     Scaffold(
         topBar = {
             CenterAlignedTopAppBar(
@@ -160,17 +255,8 @@ fun HomeScreen(
                 item {
                     HealthCard(
                         issues = issues,
-                        onFix = { issue ->
-                            if (issue == Health.Issue.NOTIFICATIONS && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                                notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                            } else {
-                                Health.fix(ctx, issue)
-                            }
-                        },
-                        onAutostartDone = {
-                            Repo.autostartAcknowledged = true
-                            healthRefresh++
-                        },
+                        onFix = onFixIssue,
+                        onAutostartDone = onAutostartDone,
                     )
                 }
             }
@@ -182,73 +268,33 @@ fun HomeScreen(
             items(programs, key = { it.id }) { p ->
                 ProgramCard(
                     p = p,
-                    now = now,
+                    nextLabel = nextLabels[p.id].orEmpty(),
                     active = active[p.id],
                     folderProblem = p.id in folderProblems,
-                    recordingCount = recordings.count { it.programId == p.id && it.uri.isNotEmpty() },
-                    onTimeClick = { timeEditFor = p },
-                    onToggle = { enabled ->
-                        val updated = Repo.upsert(p.copy(enabled = enabled))
-                        announce(updated)
-                    },
-                    onStop = { RecorderService.stop(ctx, p.id) },
+                    recordingCount = recordingCounts[p.id] ?: 0,
+                    onTimeClick = { onTimeClick(p) },
+                    onToggle = { enabled -> onToggle(p, enabled) },
+                    onStop = { onStop(p.id) },
                     onRecordings = { onRecordings(p.id) },
                     onEdit = { onEdit(p.id) },
-                    onDelete = { deleteFor = p },
+                    onDelete = { onDelete(p) },
                 )
             }
 
             item {
                 TestRow(
-                    running = active.containsKey(TEST_ID),
-                    onTest = { RecorderService.startTest(ctx) },
+                    running = testRunning,
+                    onTest = onTest,
                 )
             }
         }
-    }
-
-    timeEditFor?.let { p ->
-        TimePickerDialog(
-            hour = p.hour,
-            minute = p.minute,
-            title = "موعد «${p.name}»",
-            onDismiss = { timeEditFor = null },
-            onConfirm = { h, m ->
-                timeEditFor = null
-                val updated = Repo.upsert(p.copy(hour = h, minute = m))
-                announce(updated)
-            },
-        )
-    }
-
-    deleteFor?.let { p ->
-        AlertDialog(
-            onDismissRequest = { deleteFor = null },
-            title = { Text("حذف «${p.name}»؟") },
-            text = { Text("لن يُسجَّل هذا البرنامج بعد الآن. التسجيلات المحفوظة تبقى في مجلد الموسيقى.") },
-            confirmButton = {
-                TextButton(onClick = {
-                    RecorderService.stop(ctx, p.id)
-                    Scheduler.cancel(ctx, p.id)
-                    Repo.deleteProgram(p.id)
-                    Scheduler.scheduleDailySync(ctx)
-                    Folders.releaseUnused(ctx)
-                    deleteFor = null
-                }) { Text("حذف", color = MaterialTheme.colorScheme.error) }
-            },
-            dismissButton = { TextButton(onClick = { deleteFor = null }) { Text("إلغاء") } },
-        )
-    }
-
-    testResult?.let { r ->
-        TestResultDialog(r = r, onClose = { RecorderState.clearTest() })
     }
 }
 
 @Composable
 private fun ProgramCard(
     p: Program,
-    now: Long,
+    nextLabel: String,
     active: RecorderState.Active?,
     folderProblem: Boolean,
     recordingCount: Int,
@@ -339,7 +385,7 @@ private fun ProgramCard(
                 }
             } else {
                 Text(
-                    nextText(p, now),
+                    nextLabel,
                     style = MaterialTheme.typography.bodyLarge,
                     color = if (dim) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
                 )
@@ -364,14 +410,6 @@ private fun ProgramCard(
             }
         }
     }
-}
-
-private fun nextText(p: Program, now: Long): String {
-    if (!p.enabled) return "متوقف — لن يُسجَّل"
-    val occ = Scheduler.nextOccurrence(p, now, catchUp = false) ?: return "لا توجد أيام محددة"
-    val zone = ZoneId.systemDefault()
-    val today = Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
-    return "التسجيل القادم: ${Ar.relativeDay(occ.airDate, today)} ${Ar.time(p.hour, p.minute)}"
 }
 
 @Composable

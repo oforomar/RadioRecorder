@@ -27,20 +27,22 @@ Local prerequisites: JDK 17 (`JAVA_HOME`) and Android SDK 35 (`ANDROID_HOME` or 
 
 | Path | Responsibility |
 |---|---|
-| `App.kt` | Initializes `Repo`, creates notification channels, publishes interrupted recordings, releases unused SAF folder permissions. |
+| `App.kt` | Initializes `Repo` once for the process, creates notification channels, publishes interrupted recordings, releases unused SAF permissions off-main-thread. |
 | `model/Models.kt` | `Program`, `ScheduleItem`, `ScheduleFeed`, `Recording`, `RecStatus`, day-of-week bitmask (`ALL_DAYS`, `DayOfWeek.bit()`), JSON serialization. |
-| `data/Repo.kt` | Singleton state (`StateFlow`) persisted to `programs.json` & `recordings.json` (`AtomicFile`) and `SharedPreferences` (settings, `handled_<id>`, `in_progress`). |
+| `data/Repo.kt` | Singleton state (`StateFlow`) with ordered background-thread `AtomicFile` writes (`programs.json`, `recordings.json`) and `SharedPreferences`. |
+| `data/ProgramActions.kt` | Orchestrates multi-step program/recording/settings mutations across `Repo`, `Scheduler`, `RecorderService`, and `Folders`, plus pure status-message formatting. |
 | `data/ScheduleSync.kt` | Fetches 24h schedule directly from `api.misrquran.gov.eg`, caches to `cached_schedule.json`, matches & auto-updates shifted program slots (±90 min). |
 | `schedule/Scheduler.kt` | Wall-clock `nextOccurrence()` calculation (DST-safe), `AlarmManager.setAlarmClock` arming, catch-up, and daily `01:30 Africa/Cairo` sync alarm. |
-| `schedule/Receivers.kt` | `AlarmReceiver` (fires recording or daily sync) and `SystemEventsReceiver` (re-arms on reboot, package replace, clock/timezone/permission change). |
+| `schedule/ScheduleSyncJob.kt` | Network-aware `JobService` (`NETWORK_TYPE_ANY`, exponential backoff, persisted) so daily background schedule sync retries automatically when connectivity returns. |
+| `schedule/Receivers.kt` | `AlarmReceiver` (fires recording or enqueues `ScheduleSyncJob`) and `SystemEventsReceiver` (re-arms on reboot, package replace, clock/timezone/permission change). |
 | `record/RecorderService.kt` | `specialUse` foreground service managing concurrent `Session`s, end-time cancellation, progress notifications, and test recordings. |
 | `record/StreamRecorder.kt` | Byte-for-byte MP3 stream copy with reconnect backoff, gap accounting, wake/wifi locks, and error classification. |
 | `record/RecorderState.kt` | In-process `StateFlow` of active recordings and test recording results. |
 | `record/MediaFiles.kt` | SAF custom folders (`Folders`), MediaStore `Music/إذاعة القرآن/<program>/` fallback, and ID3v2.3 tag writer (`Id3`). |
 | `record/Notifier.kt` | Notification channels and ongoing/done/failed/missed notifications. |
-| `ui/MainActivity.kt` | Single-activity Compose host with sealed `Screen` navigation (`Home`, `PickSchedule`, `Edit`, `Recordings`, `Settings`). |
-| `ui/HomeScreen.kt` | Program list, active recording banner, setup health banner, 15s stream test button. |
-| `ui/SchedulePickerScreen.kt` | Searchable today's schedule picker with folder selection dialog and fallback to manual time entry. |
+| `ui/MainActivity.kt` | Single-activity Compose host with `rememberSaveable` `Screen` navigation, `PlayerViewModel` (playback survives rotation), and `lifecycleScope` sync. |
+| `ui/HomeScreen.kt` | Thin stateful wrapper + stateless `HomeContent` (program list, active banner, setup health banner, off-main-thread SAF checks, 15s test button). |
+| `ui/SchedulePickerScreen.kt` | Thin stateful wrapper + stateless `SchedulePickerContent` (searchable schedule picker with saveable search/dialog state and folder selection). |
 | `ui/EditorScreen.kt` | Add/edit program manually (name, time, duration, weekdays, SAF folder). |
 | `ui/RecordingsScreen.kt` | Per-program recordings list with built-in audio player, share, and delete. |
 | `ui/SettingsScreen.kt` | Lead/trail padding minutes and custom stream URL. |

@@ -32,7 +32,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -42,23 +42,20 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import com.oforomar.radiorecorder.data.ProgramActions
 import com.oforomar.radiorecorder.data.Repo
-import com.oforomar.radiorecorder.schedule.Scheduler
 import com.oforomar.radiorecorder.util.Ar
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(onBack: () -> Unit) {
     val ctx = LocalContext.current
-    var url by remember { mutableStateOf(Repo.streamUrl) }
-    var lead by remember { mutableIntStateOf(Repo.leadMin) }
-    var trail by remember { mutableIntStateOf(Repo.trailMin) }
+    var url by rememberSaveable { mutableStateOf(Repo.streamUrl) }
+    var lead by rememberSaveable { mutableIntStateOf(Repo.leadMin) }
+    var trail by rememberSaveable { mutableIntStateOf(Repo.trailMin) }
 
     fun save() {
-        Repo.streamUrl = url
-        Repo.leadMin = lead
-        Repo.trailMin = trail
-        Scheduler.rescheduleAll(ctx, catchUp = false)
+        ProgramActions.saveSettings(ctx, streamUrl = url, leadMin = lead, trailMin = trail)
         Toast.makeText(ctx, "تم الحفظ", Toast.LENGTH_SHORT).show()
         onBack()
     }

@@ -15,7 +15,7 @@ class App : Application() {
         Notifier.createChannels(this)
         recoverInterruptedRecordings()
         // Drop folder permissions left over from a folder picked but never saved.
-        Folders.releaseUnused(this)
+        Folders.releaseUnusedAsync(this)
     }
 
     /**

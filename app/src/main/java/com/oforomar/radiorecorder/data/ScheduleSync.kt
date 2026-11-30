@@ -64,7 +64,7 @@ object ScheduleSync {
     }
 
     suspend fun refreshIfStale(ctx: Context) {
-        loadCached(ctx)
+        withContext(Dispatchers.IO) { loadCached(ctx) }
         if (System.currentTimeMillis() - lastRefreshMs < STALE_MS && _feed.value != null) return
         refresh(ctx)
     }
@@ -106,7 +106,6 @@ object ScheduleSync {
     }
 
     private fun applyToPrograms(ctx: Context, feed: ScheduleFeed) {
-        Repo.init(ctx)
         computeProgramUpdates(Repo.programs.value, feed).forEach { updated ->
             val saved = Repo.upsert(updated)
             Scheduler.schedule(ctx, saved, catchUp = true)

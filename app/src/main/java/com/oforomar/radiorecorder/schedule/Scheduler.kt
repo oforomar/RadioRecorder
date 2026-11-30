@@ -136,6 +136,7 @@ object Scheduler {
     }
 
     fun cancelDailySync(ctx: Context) {
+        ScheduleSyncJob.cancel(ctx)
         val pi = PendingIntent.getBroadcast(
             ctx, SYNC_REQUEST_CODE, syncIntent(ctx),
             PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE,

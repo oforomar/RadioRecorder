@@ -4,15 +4,9 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import com.oforomar.radiorecorder.data.Repo
-import com.oforomar.radiorecorder.data.ScheduleSync
 import com.oforomar.radiorecorder.record.Notifier
 import com.oforomar.radiorecorder.record.RecordRequest
 import com.oforomar.radiorecorder.record.RecorderService
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withTimeoutOrNull
 import java.time.LocalDate
 
 /** Fires at a program's start time (or daily schedule sync): arms the next alarm, then executes. */
@@ -25,7 +19,6 @@ class AlarmReceiver : BroadcastReceiver() {
     }
 
     private fun handleFire(ctx: Context, intent: Intent) {
-        Repo.init(ctx)
         val id = intent.getLongExtra(Scheduler.EXTRA_ID, -1L)
         val start = intent.getLongExtra(Scheduler.EXTRA_START, 0L)
         val end = intent.getLongExtra(Scheduler.EXTRA_END, 0L)
@@ -51,30 +44,20 @@ class AlarmReceiver : BroadcastReceiver() {
 
     private fun handleSyncSchedule(ctx: Context) {
         val appCtx = ctx.applicationContext
-        Repo.init(appCtx)
         if (!Scheduler.hasSyncedPrograms()) {
             Scheduler.cancelDailySync(appCtx)
             return
         }
         // Arm tomorrow's sync first so a network error never breaks the daily chain.
         Scheduler.scheduleDailySync(appCtx)
-        val pendingResult = goAsync()
-        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
-            try {
-                withTimeoutOrNull(9_000L) {
-                    ScheduleSync.refresh(appCtx)
-                }
-            } finally {
-                pendingResult.finish()
-            }
-        }
+        // Delegate network I/O to a network-aware JobService so offline devices retry when reconnected.
+        ScheduleSyncJob.enqueue(appCtx)
     }
 }
 
 /** Reboot, app update, clock or time-zone change, exact-alarm permission granted: re-arm everything. */
 class SystemEventsReceiver : BroadcastReceiver() {
     override fun onReceive(ctx: Context, intent: Intent) {
-        Repo.init(ctx)
         Scheduler.rescheduleAll(ctx, catchUp = true)
     }
 }

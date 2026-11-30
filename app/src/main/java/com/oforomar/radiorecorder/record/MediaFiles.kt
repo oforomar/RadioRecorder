@@ -140,6 +140,11 @@ object Folders {
     fun labelFor(programName: String, folderUri: String) =
         if (folderUri.isEmpty()) defaultLabel(programName) else label(folderUri)
 
+    fun releaseUnusedAsync(ctx: Context) {
+        val appCtx = ctx.applicationContext
+        Repo.runIo { releaseUnused(appCtx) }
+    }
+
     /**
      * Gives back folder permissions nothing uses any more — no program saves there and no listed
      * recording lives there (playing or deleting a recording needs its folder's permission).

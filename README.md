@@ -44,10 +44,12 @@ See [AGENTS.md](AGENTS.md) for architecture invariants, external API contracts, 
 |---|---|
 | `App.kt` | Application startup, interrupted-recording recovery, unused folder permission cleanup |
 | `model/Models.kt` | `Program`, `ScheduleItem`, `ScheduleFeed`, `Recording` models and JSON serialization |
-| `data/Repo.kt` | Programs, recordings, settings (`AtomicFile` JSON + `SharedPreferences`) |
+| `data/Repo.kt` | Programs, recordings, settings (background `AtomicFile` JSON + `SharedPreferences`) |
+| `data/ProgramActions.kt` | Program/recording/settings mutation orchestration across `Repo`, `Scheduler`, `RecorderService`, and `Folders` |
 | `data/ScheduleSync.kt` | Direct `misrquran.gov.eg` schedule fetch, offline cache, ±90m slot matching |
 | `schedule/Scheduler.kt` | Next-airing computation, alarm arming, catch-up, daily Cairo sync alarm |
-| `schedule/Receivers.kt` | Alarm firing, daily schedule sync, reboot / time change re-arming |
+| `schedule/ScheduleSyncJob.kt` | Network-aware background `JobService` with offline retry and exponential backoff |
+| `schedule/Receivers.kt` | Alarm firing, daily schedule sync trigger, reboot / time change re-arming |
 | `record/RecorderService.kt` | Foreground service running all active recordings |
 | `record/StreamRecorder.kt` | Stream → file copy, reconnects, gap accounting |
 | `record/RecorderState.kt` | Live in-process state for active recordings and test runs |

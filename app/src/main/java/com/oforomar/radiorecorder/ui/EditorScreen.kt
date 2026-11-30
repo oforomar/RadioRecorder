@@ -38,10 +38,12 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -52,13 +54,15 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.dp
+import com.oforomar.radiorecorder.data.ProgramActions
 import com.oforomar.radiorecorder.data.Repo
 import com.oforomar.radiorecorder.model.ALL_DAYS
 import com.oforomar.radiorecorder.model.Program
 import com.oforomar.radiorecorder.model.bit
 import com.oforomar.radiorecorder.record.Folders
-import com.oforomar.radiorecorder.schedule.Scheduler
 import com.oforomar.radiorecorder.util.Ar
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /** Add or edit a program: name, time, duration — days are "every day" unless asked otherwise. */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -67,14 +71,17 @@ fun EditorScreen(programId: Long?, onDone: () -> Unit) {
     val ctx = LocalContext.current
     val existing = remember(programId) { programId?.let { Repo.program(it) } }
 
-    var name by remember { mutableStateOf(existing?.name ?: "") }
-    var hour by remember { mutableIntStateOf(existing?.hour ?: 21) }
-    var minute by remember { mutableIntStateOf(existing?.minute ?: 0) }
-    var duration by remember { mutableIntStateOf(existing?.durationMin ?: 60) }
-    var days by remember { mutableIntStateOf(existing?.days ?: ALL_DAYS) }
-    var specificDays by remember { mutableStateOf(existing != null && existing.days != ALL_DAYS) }
-    var folderUri by remember { mutableStateOf(existing?.folderUri ?: "") }
-    var folderOk by remember { mutableStateOf(Folders.isAvailable(ctx, folderUri)) }
+    var name by rememberSaveable(programId) { mutableStateOf(existing?.name ?: "") }
+    var hour by rememberSaveable(programId) { mutableIntStateOf(existing?.hour ?: 21) }
+    var minute by rememberSaveable(programId) { mutableIntStateOf(existing?.minute ?: 0) }
+    var duration by rememberSaveable(programId) { mutableIntStateOf(existing?.durationMin ?: 60) }
+    var days by rememberSaveable(programId) { mutableIntStateOf(existing?.days ?: ALL_DAYS) }
+    var specificDays by rememberSaveable(programId) { mutableStateOf(existing != null && existing.days != ALL_DAYS) }
+    var folderUri by rememberSaveable(programId) { mutableStateOf(existing?.folderUri ?: "") }
+    var folderOk by remember { mutableStateOf(true) }
+    LaunchedEffect(folderUri) {
+        folderOk = if (folderUri.isEmpty()) true else withContext(Dispatchers.IO) { Folders.isAvailable(ctx, folderUri) }
+    }
     val pickFolder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { tree: Uri? ->
         if (tree == null) return@rememberLauncherForActivityResult
         when {
@@ -88,8 +95,8 @@ fun EditorScreen(programId: Long?, onDone: () -> Unit) {
             }
         }
     }
-    var showTime by remember { mutableStateOf(false) }
-    var nameError by remember { mutableStateOf(false) }
+    var showTime by rememberSaveable(programId) { mutableStateOf(false) }
+    var nameError by rememberSaveable(programId) { mutableStateOf(false) }
 
     Scaffold(
         topBar = {
@@ -243,8 +250,9 @@ fun EditorScreen(programId: Long?, onDone: () -> Unit) {
                         Toast.makeText(ctx, "اختر يوماً واحداً على الأقل", Toast.LENGTH_SHORT).show()
                         return@Button
                     }
-                    val saved = Repo.upsert(
-                        (existing ?: Program(id = 0, name = "", hour = 0, minute = 0, durationMin = 0)).copy(
+                    val msg = ProgramActions.saveProgram(
+                        ctx = ctx,
+                        program = (existing ?: Program(id = 0, name = "", hour = 0, minute = 0, durationMin = 0)).copy(
                             name = name.trim(),
                             hour = hour,
                             minute = minute,
@@ -252,15 +260,8 @@ fun EditorScreen(programId: Long?, onDone: () -> Unit) {
                             days = finalDays,
                             folderUri = folderUri,
                         ),
+                        isNew = existing == null,
                     )
-                    Folders.releaseUnused(ctx)
-                    val occ = Scheduler.schedule(ctx, saved, catchUp = true)
-                    val msg = when {
-                        !saved.enabled -> "تم الحفظ"
-                        occ == null -> "تم الحفظ"
-                        occ.startAt <= System.currentTimeMillis() + 5_000 -> "البرنامج على الهواء الآن — بدأ التسجيل"
-                        else -> "سيُسجَّل ${Ar.relativeDay(occ.airDate)} الساعة ${Ar.time(hour, minute)}"
-                    }
                     Toast.makeText(ctx, msg, Toast.LENGTH_LONG).show()
                     onDone()
                 },

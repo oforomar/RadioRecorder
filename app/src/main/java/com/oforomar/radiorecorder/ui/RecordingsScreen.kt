@@ -1,6 +1,5 @@
 package com.oforomar.radiorecorder.ui
 
-import android.net.Uri
 import android.widget.Toast
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -34,12 +33,13 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -49,31 +49,36 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import com.oforomar.radiorecorder.data.ProgramActions
 import com.oforomar.radiorecorder.data.Repo
 import com.oforomar.radiorecorder.model.RecStatus
 import com.oforomar.radiorecorder.model.Recording
 import com.oforomar.radiorecorder.record.Folders
-import com.oforomar.radiorecorder.record.MediaFiles
 import com.oforomar.radiorecorder.util.Ar
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun RecordingsScreen(programId: Long, onBack: () -> Unit) {
+fun RecordingsScreen(programId: Long, player: Player, onBack: () -> Unit) {
     val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
     val programs by Repo.programs.collectAsState()
     val all by Repo.recordings.collectAsState()
     val list = remember(all, programId) { all.filter { it.programId == programId } }
     val program = programs.firstOrNull { it.id == programId }
     val title = program?.name ?: list.firstOrNull()?.programName ?: "التسجيلات"
+    val folderOk by produceState(initialValue = true, program?.folderUri) {
+        val uri = program?.folderUri.orEmpty()
+        value = if (uri.isEmpty()) true else withContext(Dispatchers.IO) { Folders.isAvailable(ctx, uri) }
+    }
     val location = program?.let {
-        val ok = Folders.isAvailable(ctx, it.folderUri)
-        (if (ok) "تُحفظ في: " else "المجلد المختار غير متاح — تُحفظ مؤقتاً في: ") +
-            Folders.labelFor(it.name, if (ok) it.folderUri else "")
+        (if (folderOk) "تُحفظ في: " else "المجلد المختار غير متاح — تُحفظ مؤقتاً في: ") +
+            Folders.labelFor(it.name, if (folderOk) it.folderUri else "")
     }
 
-    val player = remember { Player(ctx) }
-    DisposableEffect(Unit) { onDispose { player.release() } }
     LaunchedEffect(player.playing) {
         while (player.playing) {
             player.tick()
@@ -154,13 +159,15 @@ fun RecordingsScreen(programId: Long, onBack: () -> Unit) {
             text = { Text(if (r.uri.isEmpty()) "سيُزال من القائمة." else "سيُحذف الملف «${r.fileName}» من الهاتف.") },
             confirmButton = {
                 TextButton(onClick = {
-                    if (player.currentUri == r.uri) player.release()
-                    if (r.uri.isNotEmpty() && !MediaFiles.delete(ctx, Uri.parse(r.uri))) {
-                        Toast.makeText(ctx, "أُزيل من القائمة؛ احذف الملف من مدير الملفات إن بقي.", Toast.LENGTH_LONG).show()
-                    }
-                    Repo.deleteRecording(r.id)
-                    Folders.releaseUnused(ctx)
+                    val target = r
                     deleteFor = null
+                    if (player.currentUri == target.uri) player.release()
+                    scope.launch {
+                        val deleted = ProgramActions.deleteRecording(ctx, target)
+                        if (!deleted) {
+                            Toast.makeText(ctx, "أُزيل من القائمة؛ احذف الملف من مدير الملفات إن بقي.", Toast.LENGTH_LONG).show()
+                        }
+                    }
                 }) { Text("حذف", color = MaterialTheme.colorScheme.error) }
             },
             dismissButton = { TextButton(onClick = { deleteFor = null }) { Text("إلغاء") } },

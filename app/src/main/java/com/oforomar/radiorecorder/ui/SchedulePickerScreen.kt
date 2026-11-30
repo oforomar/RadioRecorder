@@ -46,6 +46,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -54,16 +55,18 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.unit.dp
+import com.oforomar.radiorecorder.data.ProgramActions
 import com.oforomar.radiorecorder.data.Repo
 import com.oforomar.radiorecorder.data.ScheduleSync
 import com.oforomar.radiorecorder.model.Program
+import com.oforomar.radiorecorder.model.ScheduleFeed
 import com.oforomar.radiorecorder.model.ScheduleItem
 import com.oforomar.radiorecorder.record.Folders
-import com.oforomar.radiorecorder.schedule.Scheduler
 import com.oforomar.radiorecorder.util.Ar
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SchedulePickerScreen(
     onDone: () -> Unit,
@@ -74,14 +77,27 @@ fun SchedulePickerScreen(
     val feed by ScheduleSync.feed.collectAsState()
     val savedPrograms by Repo.programs.collectAsState()
 
-    var query by remember { mutableStateOf("") }
+    var query by rememberSaveable { mutableStateOf("") }
     var loading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
 
-    var pendingItem by remember { mutableStateOf<ScheduleItem?>(null) }
-    var pendingExisting by remember { mutableStateOf<Program?>(null) }
-    var pendingFolderUri by remember { mutableStateOf("") }
+    var pendingItemKey by rememberSaveable { mutableStateOf<String?>(null) }
+    var pendingFolderUri by rememberSaveable { mutableStateOf("") }
     var pendingFolderOk by remember { mutableStateOf(true) }
+
+    val pendingItem = remember(feed, pendingItemKey) {
+        pendingItemKey?.let { key ->
+            feed?.programs?.firstOrNull { "${it.id}_${it.startMinutes}" == key }
+        }
+    }
+    val pendingExisting = remember(savedPrograms, pendingItem) {
+        pendingItem?.let { ScheduleSync.findMatchingProgram(savedPrograms, it) }
+    }
+
+    LaunchedEffect(pendingFolderUri) {
+        pendingFolderOk = if (pendingFolderUri.isEmpty()) true
+        else withContext(Dispatchers.IO) { Folders.isAvailable(ctx, pendingFolderUri) }
+    }
 
     val pickFolder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { tree: Uri? ->
         if (tree == null) return@rememberLauncherForActivityResult
@@ -110,7 +126,7 @@ fun SchedulePickerScreen(
     }
 
     LaunchedEffect(Unit) {
-        ScheduleSync.loadCached(ctx)
+        withContext(Dispatchers.IO) { ScheduleSync.loadCached(ctx) }
         triggerRefresh()
     }
 
@@ -120,208 +136,36 @@ fun SchedulePickerScreen(
         if (q.isEmpty()) list else list.filter { it.title.contains(q, ignoreCase = true) }
     }
 
-    fun matchingProgram(item: ScheduleItem): Program? =
-        ScheduleSync.findMatchingProgram(savedPrograms, item)
-
-    fun openConfirm(item: ScheduleItem) {
-        val existing = matchingProgram(item)
-        pendingItem = item
-        pendingExisting = existing
-        pendingFolderUri = existing?.folderUri ?: ""
-        pendingFolderOk = Folders.isAvailable(ctx, pendingFolderUri)
+    val addedKeys = remember(filtered, savedPrograms) {
+        filtered.filter { ScheduleSync.findMatchingProgram(savedPrograms, it) != null }
+            .map { "${it.id}_${it.startMinutes}" }
+            .toSet()
     }
 
-    fun saveProgram(item: ScheduleItem, existing: Program?, folderUri: String) {
-        val saved = Repo.upsert(
-            (existing ?: Program(id = 0, name = item.title, hour = item.hour, minute = item.minute, durationMin = item.durationMin)).copy(
-                hour = item.hour,
-                minute = item.minute,
-                durationMin = item.durationMin,
-                folderUri = folderUri,
-                scheduleId = item.id,
-                slotMinutes = item.startMinutes,
-            ),
-        )
-        Folders.releaseUnused(ctx)
-        val occ = Scheduler.schedule(ctx, saved, catchUp = true)
-        val msg = when {
-            !saved.enabled -> "تم الحفظ"
-            occ == null -> if (existing == null) "تمت الإضافة" else "تم الحفظ"
-            occ.startAt <= System.currentTimeMillis() + 5_000 -> "البرنامج على الهواء الآن — بدأ التسجيل"
-            else -> "سيُسجَّل «${saved.name}» ${Ar.relativeDay(occ.airDate)} الساعة ${Ar.time(saved.hour, saved.minute)}"
-        }
-        Toast.makeText(ctx, msg, Toast.LENGTH_LONG).show()
-        onDone()
-    }
-
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text("برامج اليوم") },
-                navigationIcon = {
-                    IconButton(onClick = onDone) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "رجوع")
-                    }
-                },
-                actions = {
-                    IconButton(onClick = { triggerRefresh() }, enabled = !loading) {
-                        Icon(Icons.Default.Refresh, contentDescription = "تحديث الجدول")
-                    }
-                },
-            )
+    SchedulePickerContent(
+        feed = feed,
+        filtered = filtered,
+        addedKeys = addedKeys,
+        query = query,
+        loading = loading,
+        error = error,
+        onQueryChange = { query = it },
+        onRefresh = { triggerRefresh() },
+        onSelectItem = { item ->
+            val existing = ScheduleSync.findMatchingProgram(savedPrograms, item)
+            pendingItemKey = "${item.id}_${item.startMinutes}"
+            pendingFolderUri = existing?.folderUri ?: ""
         },
-        bottomBar = {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 8.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                TextButton(onClick = onCustomTime) {
-                    Text(
-                        "إضافة برنامج بوقت يدوي",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
-        },
-    ) { padding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding)
-                .padding(horizontal = 16.dp),
-        ) {
-            OutlinedTextField(
-                value = query,
-                onValueChange = { query = it },
-                placeholder = { Text("ابحث عن برنامج...") },
-                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
-            )
-
-            Spacer(Modifier.height(8.dp))
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                val subtitle = when {
-                    feed != null && feed!!.date.isNotEmpty() -> "جدول ${feed!!.date} (${filtered.size} برنامج)"
-                    loading -> "جاري تحميل الجدول..."
-                    else -> "لم يُحمَّل الجدول بعد"
-                }
-                Text(
-                    subtitle,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                if (loading) {
-                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-                }
-            }
-
-            if (error != null) {
-                Text(
-                    error!!,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error,
-                    modifier = Modifier.padding(top = 4.dp),
-                )
-            }
-
-            Spacer(Modifier.height(10.dp))
-
-            if (filtered.isEmpty() && !loading) {
-                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text(
-                            if (feed == null) "تعذّر تحميل الجدول" else "لا توجد برامج مطابقة",
-                            style = MaterialTheme.typography.bodyLarge,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        if (feed == null) {
-                            Spacer(Modifier.height(12.dp))
-                            OutlinedButton(onClick = { triggerRefresh() }) {
-                                Text("إعادة المحاولة")
-                            }
-                        }
-                    }
-                }
-            } else {
-                LazyColumn(
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(bottom = 16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    items(filtered, key = { "${it.id}_${it.startMinutes}" }) { item ->
-                        val added = matchingProgram(item) != null
-                        Card(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { openConfirm(item) },
-                            colors = CardDefaults.cardColors(
-                                containerColor = if (added) {
-                                    MaterialTheme.colorScheme.secondaryContainer
-                                } else {
-                                    MaterialTheme.colorScheme.surfaceContainerLow
-                                },
-                            ),
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 16.dp, vertical = 14.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        item.title,
-                                        style = MaterialTheme.typography.titleMedium,
-                                        fontWeight = FontWeight.SemiBold,
-                                    )
-                                    Spacer(Modifier.height(4.dp))
-                                    Text(
-                                        "${Ar.time(item.hour, item.minute)} • ${Ar.duration(item.durationMin)}",
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
-                                if (added) {
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Icon(
-                                            Icons.Default.Check,
-                                            contentDescription = "مضاف",
-                                            tint = MaterialTheme.colorScheme.primary,
-                                            modifier = Modifier.size(18.dp),
-                                        )
-                                        Spacer(Modifier.size(4.dp))
-                                        Text(
-                                            "مضاف",
-                                            style = MaterialTheme.typography.labelMedium,
-                                            color = MaterialTheme.colorScheme.primary,
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
+        onBack = onDone,
+        onCustomTime = onCustomTime,
+    )
 
     pendingItem?.let { item ->
-        val existing = pendingExisting
+        val existing: Program? = pendingExisting
         AlertDialog(
             onDismissRequest = {
-                pendingItem = null
-                pendingExisting = null
-                Folders.releaseUnused(ctx)
+                pendingItemKey = null
+                Folders.releaseUnusedAsync(ctx)
             },
             title = { Text(item.title) },
             text = {
@@ -375,9 +219,10 @@ fun SchedulePickerScreen(
             confirmButton = {
                 Button(
                     onClick = {
-                        saveProgram(item, existing, pendingFolderUri)
-                        pendingItem = null
-                        pendingExisting = null
+                        val msg = ProgramActions.saveFromSchedule(ctx, item, existing, pendingFolderUri)
+                        pendingItemKey = null
+                        Toast.makeText(ctx, msg, Toast.LENGTH_LONG).show()
+                        onDone()
                     },
                 ) {
                     Text(if (existing == null) "إضافة" else "حفظ")
@@ -386,14 +231,190 @@ fun SchedulePickerScreen(
             dismissButton = {
                 TextButton(
                     onClick = {
-                        pendingItem = null
-                        pendingExisting = null
-                        Folders.releaseUnused(ctx)
+                        pendingItemKey = null
+                        Folders.releaseUnusedAsync(ctx)
                     },
                 ) {
                     Text("إلغاء")
                 }
             },
         )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun SchedulePickerContent(
+    feed: ScheduleFeed?,
+    filtered: List<ScheduleItem>,
+    addedKeys: Set<String>,
+    query: String,
+    loading: Boolean,
+    error: String?,
+    onQueryChange: (String) -> Unit,
+    onRefresh: () -> Unit,
+    onSelectItem: (ScheduleItem) -> Unit,
+    onBack: () -> Unit,
+    onCustomTime: () -> Unit,
+) {
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text("برامج اليوم") },
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "رجوع")
+                    }
+                },
+                actions = {
+                    IconButton(onClick = onRefresh, enabled = !loading) {
+                        Icon(Icons.Default.Refresh, contentDescription = "تحديث الجدول")
+                    }
+                },
+            )
+        },
+        bottomBar = {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                TextButton(onClick = onCustomTime) {
+                    Text(
+                        "إضافة برنامج بوقت يدوي",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        },
+    ) { padding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding)
+                .padding(horizontal = 16.dp),
+        ) {
+            OutlinedTextField(
+                value = query,
+                onValueChange = onQueryChange,
+                placeholder = { Text("ابحث عن برنامج...") },
+                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+
+            Spacer(Modifier.height(8.dp))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                val subtitle = when {
+                    feed != null && feed.date.isNotEmpty() -> "جدول ${feed.date} (${filtered.size} برنامج)"
+                    loading -> "جاري تحميل الجدول..."
+                    else -> "لم يُحمَّل الجدول بعد"
+                }
+                Text(
+                    subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                if (loading) {
+                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                }
+            }
+
+            if (error != null) {
+                Text(
+                    error,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.padding(top = 4.dp),
+                )
+            }
+
+            Spacer(Modifier.height(10.dp))
+
+            if (filtered.isEmpty() && !loading) {
+                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(
+                            if (feed == null) "تعذّر تحميل الجدول" else "لا توجد برامج مطابقة",
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        if (feed == null) {
+                            Spacer(Modifier.height(12.dp))
+                            OutlinedButton(onClick = onRefresh) {
+                                Text("إعادة المحاولة")
+                            }
+                        }
+                    }
+                }
+            } else {
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(bottom = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    items(filtered, key = { "${it.id}_${it.startMinutes}" }) { item ->
+                        val added = "${item.id}_${item.startMinutes}" in addedKeys
+                        Card(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { onSelectItem(item) },
+                            colors = CardDefaults.cardColors(
+                                containerColor = if (added) {
+                                    MaterialTheme.colorScheme.secondaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceContainerLow
+                                },
+                            ),
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        item.title,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                    )
+                                    Spacer(Modifier.height(4.dp))
+                                    Text(
+                                        "${Ar.time(item.hour, item.minute)} • ${Ar.duration(item.durationMin)}",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                if (added) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Icon(
+                                            Icons.Default.Check,
+                                            contentDescription = "مضاف",
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                        Spacer(Modifier.size(4.dp))
+                                        Text(
+                                            "مضاف",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = MaterialTheme.colorScheme.primary,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }
