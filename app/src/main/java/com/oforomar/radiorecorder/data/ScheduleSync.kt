@@ -65,7 +65,9 @@ object ScheduleSync {
 
     suspend fun refreshIfStale(ctx: Context) {
         withContext(Dispatchers.IO) { loadCached(ctx) }
-        if (System.currentTimeMillis() - lastRefreshMs < STALE_MS && _feed.value != null) return
+        val current = _feed.value
+        val todayCairo = LocalDate.now(CAIRO_ZONE).toString()
+        if (current != null && current.date == todayCairo && System.currentTimeMillis() - lastRefreshMs < STALE_MS) return
         refresh(ctx)
     }
 
@@ -112,26 +114,36 @@ object ScheduleSync {
         }
     }
 
-    /** Returns updated copies for synced programs whose matched time slot shifted within ±90 minutes. */
+    /**
+     * Returns updated copies for synced programs based on [feed]:
+     * - If a matching slot exists within ±90 minutes, updates shifted time/duration and clears any skip.
+     * - If no matching slot exists on [feed.date], marks the program skipped for [feed.date] while
+     *   preserving its saved time for future days.
+     */
     internal fun computeProgramUpdates(programs: List<Program>, feed: ScheduleFeed): List<Program> =
         programs.mapNotNull { p ->
             if (p.scheduleId.isEmpty()) return@mapNotNull null
             val candidates = feed.programs.filter { it.id == p.scheduleId || it.title == p.name }
-            if (candidates.isEmpty()) return@mapNotNull null
-
             val anchor = if (p.slotMinutes >= 0) p.slotMinutes else p.hour * 60 + p.minute
-            val best = candidates.minByOrNull { circularMinuteDiff(anchor, it.startMinutes) } ?: return@mapNotNull null
-            if (circularMinuteDiff(anchor, best.startMinutes) > MAX_SLOT_DRIFT_MIN) return@mapNotNull null
+            val best = candidates.minByOrNull { circularMinuteDiff(anchor, it.startMinutes) }
+                ?.takeIf { circularMinuteDiff(anchor, it.startMinutes) <= MAX_SLOT_DRIFT_MIN }
 
-            if (best.hour != p.hour || best.minute != p.minute || best.durationMin != p.durationMin) {
-                p.copy(
-                    hour = best.hour,
-                    minute = best.minute,
-                    durationMin = best.durationMin,
-                    slotMinutes = best.startMinutes,
-                )
+            if (best == null) {
+                if (feed.date.isBlank() || p.skippedDate == feed.date) return@mapNotNull null
+                p.copy(skippedDate = feed.date)
             } else {
-                null
+                val clearSkip = p.skippedDate.isNotEmpty()
+                if (best.hour != p.hour || best.minute != p.minute || best.durationMin != p.durationMin || clearSkip) {
+                    p.copy(
+                        hour = best.hour,
+                        minute = best.minute,
+                        durationMin = best.durationMin,
+                        slotMinutes = best.startMinutes,
+                        skippedDate = "",
+                    )
+                } else {
+                    null
+                }
             }
         }
 

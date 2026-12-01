@@ -6,6 +6,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.DayOfWeek
+import java.time.LocalDate
 
 class ModelsTest {
 
@@ -34,9 +35,30 @@ class ModelsTest {
             folderUri = "content://com.android.externalstorage.documents/tree/primary%3AMusic",
             scheduleId = "prog_5f537da153",
             slotMinutes = 905,
+            skippedDate = "2026-11-30",
         )
         val decoded = Program.fromJson(original.toJson())
         assertEquals(original, decoded)
+    }
+
+    @Test
+    fun isSkippedOnMatchesOnlySyncedProgramOnExactDate() {
+        val date = LocalDate.of(2026, 11, 30)
+        val synced = Program(
+            id = 1L,
+            name = "برنامج",
+            hour = 10,
+            minute = 0,
+            durationMin = 30,
+            scheduleId = "prog_abc",
+            skippedDate = "2026-11-30",
+        )
+        val manual = synced.copy(scheduleId = "")
+
+        assertTrue(synced.isSkippedOn(date))
+        assertFalse(synced.isSkippedOn(date.plusDays(1)))
+        assertFalse(synced.copy(skippedDate = "").isSkippedOn(date))
+        assertFalse(manual.isSkippedOn(date))
     }
 
     @Test
@@ -56,6 +78,7 @@ class ModelsTest {
         assertEquals("", first.folderUri)
         assertEquals("", first.scheduleId)
         assertEquals(-1, first.slotMinutes)
+        assertEquals("", first.skippedDate)
 
         val second = Program.fromJson(arr.getJSONObject(1))
         assertEquals(62, second.days)

@@ -250,15 +250,21 @@ fun EditorScreen(programId: Long?, onDone: () -> Unit) {
                         Toast.makeText(ctx, "اختر يوماً واحداً على الأقل", Toast.LENGTH_SHORT).show()
                         return@Button
                     }
+                    val trimmedName = name.trim()
+                    val changedSchedule = existing == null ||
+                        existing.name != trimmedName ||
+                        existing.hour != hour ||
+                        existing.minute != minute
                     val msg = ProgramActions.saveProgram(
                         ctx = ctx,
                         program = (existing ?: Program(id = 0, name = "", hour = 0, minute = 0, durationMin = 0)).copy(
-                            name = name.trim(),
+                            name = trimmedName,
                             hour = hour,
                             minute = minute,
                             durationMin = duration,
                             days = finalDays,
                             folderUri = folderUri,
+                            skippedDate = if (changedSchedule) "" else existing?.skippedDate.orEmpty(),
                         ),
                         isNew = existing == null,
                     )

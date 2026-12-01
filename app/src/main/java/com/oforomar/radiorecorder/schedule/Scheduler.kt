@@ -58,7 +58,7 @@ object Scheduler {
         val today = Instant.ofEpochMilli(from).atZone(zone).toLocalDate()
         for (offset in -1L..8L) {
             val day = today.plusDays(offset)
-            if (!p.runsOn(day.dayOfWeek)) continue
+            if (!p.runsOn(day.dayOfWeek) || p.isSkippedOn(day)) continue
             val air = ZonedDateTime.of(day, LocalTime.of(p.hour, p.minute), zone)
             val start = air.minusMinutes(lead.toLong()).toInstant().toEpochMilli()
             val end = air.plusMinutes((p.durationMin + trail).toLong()).toInstant().toEpochMilli()

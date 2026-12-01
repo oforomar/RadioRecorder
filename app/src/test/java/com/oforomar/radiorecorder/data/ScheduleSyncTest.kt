@@ -135,19 +135,81 @@ class ScheduleSyncTest {
             feed,
         )
 
-        assertEquals(2, updates.size)
+        assertEquals(4, updates.size)
 
         val updatedMorning = updates.first { it.id == 1L }
         assertEquals(6, updatedMorning.hour)
         assertEquals(15, updatedMorning.minute)
         assertEquals(50, updatedMorning.durationMin)
         assertEquals(6 * 60 + 15, updatedMorning.slotMinutes)
+        assertEquals("", updatedMorning.skippedDate)
 
         val updatedMidnight = updates.first { it.id == 3L }
         assertEquals(0, updatedMidnight.hour)
         assertEquals(5, updatedMidnight.minute)
         assertEquals(15, updatedMidnight.durationMin)
         assertEquals(5, updatedMidnight.slotMinutes)
+        assertEquals("", updatedMidnight.skippedDate)
+
+        val skippedTooFar = updates.first { it.id == 4L }
+        assertEquals(14, skippedTooFar.hour)
+        assertEquals(0, skippedTooFar.minute)
+        assertEquals(30, skippedTooFar.durationMin)
+        assertEquals(14 * 60, skippedTooFar.slotMinutes)
+        assertEquals("2026-11-30", skippedTooFar.skippedDate)
+
+        val skippedMissing = updates.first { it.id == 6L }
+        assertEquals(10, skippedMissing.hour)
+        assertEquals(0, skippedMissing.minute)
+        assertEquals(30, skippedMissing.durationMin)
+        assertEquals(600, skippedMissing.slotMinutes)
+        assertEquals("2026-11-30", skippedMissing.skippedDate)
+    }
+
+    @Test
+    fun computeProgramUpdatesClearsSkipWhenProgramReappearsAndAvoidsRedundantSkips() {
+        val quranId = ScheduleSync.makeProgramId("القرآن المجود")
+        val feed = ScheduleFeed(
+            date = "2026-12-01",
+            updatedAt = "2026-12-01T01:30:00Z",
+            programs = listOf(
+                ScheduleItem(quranId, "القرآن المجود", hour = 20, minute = 30, durationMin = 45),
+            ),
+        )
+
+        val returnedProgram = Program(
+            id = 1,
+            name = "القرآن المجود",
+            hour = 20,
+            minute = 30,
+            durationMin = 45,
+            scheduleId = quranId,
+            slotMinutes = 20 * 60 + 30,
+            skippedDate = "2026-11-30",
+        )
+        val alreadySkippedToday = Program(
+            id = 2,
+            name = "برنامج أسبوعي",
+            hour = 10,
+            minute = 0,
+            durationMin = 30,
+            scheduleId = "prog_missing",
+            slotMinutes = 600,
+            skippedDate = "2026-12-01",
+        )
+
+        val updates = ScheduleSync.computeProgramUpdates(listOf(returnedProgram, alreadySkippedToday), feed)
+        assertEquals(1, updates.size)
+        assertEquals(1L, updates[0].id)
+        assertEquals("", updates[0].skippedDate)
+
+        // Blank feed date never marks missing programs skipped.
+        val blankDateFeed = feed.copy(date = "")
+        val blankUpdates = ScheduleSync.computeProgramUpdates(
+            listOf(alreadySkippedToday.copy(skippedDate = "")),
+            blankDateFeed,
+        )
+        assertTrue(blankUpdates.isEmpty())
     }
 
     @Test

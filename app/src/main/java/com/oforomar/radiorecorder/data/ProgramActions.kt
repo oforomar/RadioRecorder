@@ -53,6 +53,7 @@ object ProgramActions {
             folderUri = folderUri,
             scheduleId = item.id,
             slotMinutes = item.startMinutes,
+            skippedDate = "",
         )
         return saveProgram(ctx, updated, isNew = existing == null, includeNameInToast = true)
     }
@@ -64,7 +65,7 @@ object ProgramActions {
     }
 
     fun updateTime(ctx: Context, program: Program, hour: Int, minute: Int): String {
-        val updated = Repo.upsert(program.copy(hour = hour, minute = minute))
+        val updated = Repo.upsert(program.copy(hour = hour, minute = minute, skippedDate = ""))
         val occ = Scheduler.schedule(ctx, updated, catchUp = true)
         return formatToggleAnnouncement(updated, occ)
     }
@@ -121,6 +122,8 @@ object ProgramActions {
         !program.enabled -> "تم إيقاف «${program.name}»"
         occ == null -> "لا توجد أيام محددة لـ«${program.name}»"
         occ.startAt <= nowMs + 5_000 -> "البرنامج على الهواء الآن — بدأ التسجيل"
+        program.isSkippedOn(today) && program.runsOn(today.dayOfWeek) ->
+            "لا يُذاع اليوم — سيُسجَّل «${program.name}» ${Ar.relativeDay(occ.airDate, today)} الساعة ${Ar.time(program.hour, program.minute)}"
         else -> "سيُسجَّل «${program.name}» ${Ar.relativeDay(occ.airDate, today)} الساعة ${Ar.time(program.hour, program.minute)}"
     }
 
@@ -131,6 +134,11 @@ object ProgramActions {
     ): String {
         if (!program.enabled) return "متوقف — لن يُسجَّل"
         if (occ == null) return "لا توجد أيام محددة"
-        return "التسجيل القادم: ${Ar.relativeDay(occ.airDate, today)} ${Ar.time(program.hour, program.minute)}"
+        val next = "التسجيل القادم: ${Ar.relativeDay(occ.airDate, today)} ${Ar.time(program.hour, program.minute)}"
+        return if (program.isSkippedOn(today) && program.runsOn(today.dayOfWeek)) {
+            "لا يُذاع اليوم · $next"
+        } else {
+            next
+        }
     }
 }

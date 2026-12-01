@@ -28,7 +28,7 @@ class AlarmReceiver : BroadcastReceiver() {
         // Arm the following airing first, so one failure never breaks the chain.
         Scheduler.schedule(ctx, program, catchUp = false, from = maxOf(start, System.currentTimeMillis()) + 1_000)
 
-        if (!program.enabled) return
+        if (!program.enabled || program.isSkippedOn(airDate)) return
         if (end - System.currentTimeMillis() < 60_000) {
             Notifier.missed(ctx, program.name)
             return

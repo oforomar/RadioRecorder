@@ -2,6 +2,7 @@ package com.oforomar.radiorecorder.model
 
 import org.json.JSONObject
 import java.time.DayOfWeek
+import java.time.LocalDate
 
 /** Days are a bitmask: bit (DayOfWeek.value - 1), so Monday = bit 0 … Sunday = bit 6. */
 const val ALL_DAYS = 0b1111111
@@ -22,8 +23,13 @@ data class Program(
     val scheduleId: String = "",
     /** Anchor time slot (minutes since midnight) so repeated titles only match the chosen slot. */
     val slotMinutes: Int = -1,
+    /** ISO date (YYYY-MM-DD) when a synced schedule confirmed this program is not airing. */
+    val skippedDate: String = "",
 ) {
     fun runsOn(day: DayOfWeek): Boolean = (days and day.bit()) != 0
+
+    fun isSkippedOn(date: LocalDate): Boolean =
+        scheduleId.isNotEmpty() && skippedDate.isNotEmpty() && skippedDate == date.toString()
 
     fun toJson(): JSONObject = JSONObject()
         .put("id", id)
@@ -36,6 +42,7 @@ data class Program(
         .put("folderUri", folderUri)
         .put("scheduleId", scheduleId)
         .put("slotMinutes", slotMinutes)
+        .put("skippedDate", skippedDate)
 
     companion object {
         fun fromJson(o: JSONObject) = Program(
@@ -49,6 +56,7 @@ data class Program(
             folderUri = o.optString("folderUri", ""),
             scheduleId = o.optString("scheduleId", ""),
             slotMinutes = o.optInt("slotMinutes", -1),
+            skippedDate = o.optString("skippedDate", ""),
         )
     }
 }

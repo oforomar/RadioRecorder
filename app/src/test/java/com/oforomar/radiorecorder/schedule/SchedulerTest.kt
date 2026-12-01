@@ -139,4 +139,70 @@ class SchedulerTest {
         assertFalse(Scheduler.hasSyncedPrograms(listOf(manual, disabledSynced)))
         assertTrue(Scheduler.hasSyncedPrograms(listOf(manual, disabledSynced, activeSynced)))
     }
+
+    @Test
+    fun nextOccurrenceSkipsAbsentSyncedDateAndFallsBackOnNextDay() {
+        val monday = LocalDate.of(2026, 11, 30)
+        val tuesday = LocalDate.of(2026, 12, 1)
+        val dailySynced = Program(
+            id = 1,
+            name = "برنامج يومي",
+            hour = 15,
+            minute = 0,
+            durationMin = 30,
+            scheduleId = "prog_daily",
+            skippedDate = "2026-11-30",
+        )
+
+        // On Monday before air time -> skips Monday and schedules Tuesday.
+        val skippedMonday = Scheduler.nextOccurrence(dailySynced, ms(monday, 10, 0), catchUp = false, lead = 1, trail = 2, handledUntil = 0, zone = cairo)
+        assertEquals(tuesday, skippedMonday!!.airDate)
+
+        // On Monday during normal air time with catchUp = true -> still skips Monday.
+        val noCatchUpOnSkipped = Scheduler.nextOccurrence(dailySynced, ms(monday, 15, 10), catchUp = true, lead = 1, trail = 2, handledUntil = 0, zone = cairo)
+        assertEquals(tuesday, noCatchUpOnSkipped!!.airDate)
+
+        // On Tuesday (e.g., if offline so skippedDate is still Monday) -> falls back and records Tuesday.
+        val offlineFallbackTuesday = Scheduler.nextOccurrence(dailySynced, ms(tuesday, 10, 0), catchUp = false, lead = 1, trail = 2, handledUntil = 0, zone = cairo)
+        assertEquals(tuesday, offlineFallbackTuesday!!.airDate)
+
+        // Manual program is never skipped even if skippedDate is populated.
+        val manual = dailySynced.copy(scheduleId = "")
+        val manualMonday = Scheduler.nextOccurrence(manual, ms(monday, 10, 0), catchUp = false, lead = 1, trail = 2, handledUntil = 0, zone = cairo)
+        assertEquals(monday, manualMonday!!.airDate)
+    }
+
+    @Test
+    fun nextOccurrenceSkipsWeeklyProgramToFollowingWeekAndAvoidsMidnightCatchUp() {
+        // Friday 2026-12-04 skipped -> schedules next Friday 2026-12-11.
+        val friday = LocalDate.of(2026, 12, 4)
+        val weekly = Program(
+            id = 1,
+            name = "خطبة الجمعة",
+            hour = 12,
+            minute = 0,
+            durationMin = 45,
+            days = DayOfWeek.FRIDAY.bit(),
+            scheduleId = "prog_friday",
+            skippedDate = "2026-12-04",
+        )
+        val nextWeek = Scheduler.nextOccurrence(weekly, ms(friday, 10, 0), catchUp = true, lead = 1, trail = 2, handledUntil = 0, zone = cairo)
+        assertNotNull(nextWeek)
+        assertEquals(LocalDate.of(2026, 12, 11), nextWeek!!.airDate)
+
+        // Late-night program skipped on Nov 30 does not catch up at 00:05 on Dec 1.
+        val dec1 = LocalDate.of(2026, 12, 1)
+        val lateNight = Program(
+            id = 2,
+            name = "ابتهال",
+            hour = 23,
+            minute = 50,
+            durationMin = 30,
+            scheduleId = "prog_ibtihal",
+            skippedDate = "2026-11-30",
+        )
+        val dec1Occ = Scheduler.nextOccurrence(lateNight, ms(dec1, 0, 5), catchUp = true, lead = 1, trail = 2, handledUntil = 0, zone = cairo)
+        assertNotNull(dec1Occ)
+        assertEquals(dec1, dec1Occ!!.airDate)
+    }
 }
