@@ -301,6 +301,40 @@ class ScheduleSyncTest {
     }
 
     @Test
+    fun aggregateWeeklySlotsCollapsesPrayerTimeJitterButPreservesGenuineShifts() {
+        val sat = LocalDate.of(2026, 11, 28)
+        val sun = LocalDate.of(2026, 11, 29)
+        val mon = LocalDate.of(2026, 11, 30)
+        val tue = LocalDate.of(2026, 12, 1)
+        val wed = LocalDate.of(2026, 12, 2) // today
+
+        val familyId = ScheduleSync.makeProgramId("الأسرة والمجتمع")
+        val feeds = mapOf(
+            sat.toString() to ScheduleFeed(sat.toString(), "t", listOf(ScheduleItem(familyId, "الأسرة والمجتمع", 12, 47, 30, "uuid-family"))),
+            sun.toString() to ScheduleFeed(sun.toString(), "t", listOf(ScheduleItem(familyId, "الأسرة والمجتمع", 12, 48, 30, "uuid-family"))),
+            mon.toString() to ScheduleFeed(mon.toString(), "t", listOf(ScheduleItem(familyId, "الأسرة والمجتمع", 12, 50, 30, "uuid-family"))),
+            tue.toString() to ScheduleFeed(tue.toString(), "t", listOf(ScheduleItem(familyId, "الأسرة والمجتمع", 13, 30, 30, "uuid-family"))),
+            wed.toString() to ScheduleFeed(wed.toString(), "t", listOf(ScheduleItem(familyId, "الأسرة والمجتمع", 12, 49, 30, "uuid-family"))),
+        )
+
+        val slots = ScheduleSync.aggregateWeeklySlots(feeds, todayDate = wed)
+        assertEquals(1, slots.size)
+        val family = slots.first()
+        // Today's exact time (12:49) is preserved as the cluster representative for 12:47/12:48/12:49/12:50,
+        // while the 41-minute shift to 13:30 stays distinct.
+        assertEquals(listOf(12 to 49, 13 to 30), family.distinctTimes)
+
+        // Two distinct radioProgrammeIds with identical title and startMinutes on different days keep distinct keys.
+        val sameTitleFeeds = mapOf(
+            mon.toString() to ScheduleFeed(mon.toString(), "t", listOf(ScheduleItem("prog_x", "برنامج مشترك", 10, 0, 30, "uuid-a"))),
+            tue.toString() to ScheduleFeed(tue.toString(), "t", listOf(ScheduleItem("prog_x", "برنامج مشترك", 10, 0, 30, "uuid-b"))),
+        )
+        val sharedSlots = ScheduleSync.aggregateWeeklySlots(sameTitleFeeds, todayDate = tue)
+        assertEquals(2, sharedSlots.size)
+        assertEquals(2, sharedSlots.map { it.key }.distinct().size)
+    }
+
+    @Test
     fun circularMinuteDiffHandlesMidnightWraparound() {
         assertEquals(0, ScheduleSync.circularMinuteDiff(600, 600))
         assertEquals(20, ScheduleSync.circularMinuteDiff(23 * 60 + 50, 10))

@@ -156,7 +156,7 @@ data class WeeklyProgramSlot(
     val airsToday: Boolean,
 ) {
     val startMinutes: Int get() = hour * 60 + minute
-    val key: String get() = "${scheduleId}_${startMinutes}_${if (singleDailySlot) "s" else "m"}"
+    val key: String get() = "${scheduleId}_${radioProgrammeId}_${startMinutes}_${if (singleDailySlot) "s" else "m"}"
 
     fun airingOn(day: DayOfWeek): SlotAiring? = airings.firstOrNull { it.dayOfWeek == day }
 }

@@ -158,6 +158,18 @@ class ProgramActionsTest {
         assertEquals(observed, lockedProgram.days)
         assertEquals("", lockedProgram.skippedDate)
         assertEquals("2026-11-30", lockedProgram.confirmedDate)
+
+        // Offline add (today's schedule not fetched yet) must NOT falsely set skippedDate or confirmedDate.
+        val offlineProgram = ProgramActions.buildFromWeeklySlot(
+            slot = absentTodaySlot,
+            existing = null,
+            folderUri = "",
+            lockToObservedDays = false,
+            todayCairo = today,
+            hasTodayFeed = false,
+        )
+        assertEquals("", offlineProgram.skippedDate)
+        assertEquals("", offlineProgram.confirmedDate)
     }
 
     @Test

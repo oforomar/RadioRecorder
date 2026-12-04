@@ -347,6 +347,7 @@ fun SchedulePickerScreen(
                             folderUri = pendingFolderUri,
                             lockToObservedDays = canLockDays && pendingLockDays,
                             todayCairo = todayCairo,
+                            hasTodayFeed = hasTodayFeed,
                         )
                         pendingSlotKey = null
                         Toast.makeText(ctx, msg, Toast.LENGTH_LONG).show()
@@ -477,10 +478,10 @@ internal fun formatSlotTimeAndDuration(
             return "${Ar.time(airing.hour, airing.minute)} • ${Ar.duration(airing.durationMin)}"
         }
     }
-    val times = if (slot.distinctTimes.size > 1) {
-        slot.distinctTimes.joinToString(" / ") { (h, m) -> Ar.time(h, m) }
-    } else {
-        Ar.time(slot.hour, slot.minute)
+    val times = when {
+        slot.distinctTimes.size > 3 -> "${Ar.time(slot.hour, slot.minute)} (مواعيد متعددة)"
+        slot.distinctTimes.size > 1 -> slot.distinctTimes.joinToString(" / ") { (h, m) -> Ar.time(h, m) }
+        else -> Ar.time(slot.hour, slot.minute)
     }
     return "$times • ${Ar.duration(slot.durationMin)}"
 }

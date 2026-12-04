@@ -91,6 +91,7 @@ object ProgramActions {
         folderUri: String,
         lockToObservedDays: Boolean = false,
         todayCairo: LocalDate = LocalDate.now(Scheduler.CAIRO_ZONE),
+        hasTodayFeed: Boolean = true,
     ): String {
         val updated = buildFromWeeklySlot(
             slot = slot,
@@ -98,6 +99,7 @@ object ProgramActions {
             folderUri = folderUri,
             lockToObservedDays = lockToObservedDays,
             todayCairo = todayCairo,
+            hasTodayFeed = hasTodayFeed,
         )
         return saveProgram(ctx, updated, isNew = existing == null, includeNameInToast = true)
     }
@@ -179,6 +181,7 @@ object ProgramActions {
         folderUri: String,
         lockToObservedDays: Boolean = false,
         todayCairo: LocalDate = LocalDate.now(Scheduler.CAIRO_ZONE),
+        hasTodayFeed: Boolean = true,
     ): Program {
         val daysMask = if (lockToObservedDays && slot.observedDays != 0) slot.observedDays else ALL_DAYS
         val todayStr = todayCairo.toString()
@@ -200,8 +203,8 @@ object ProgramActions {
             radioProgrammeId = slot.radioProgrammeId.ifEmpty { base.radioProgrammeId },
             slotMinutes = slot.startMinutes,
             observedDays = slot.observedDays,
-            confirmedDate = if (slot.airsToday) todayStr else "",
-            skippedDate = if (slot.airsToday) "" else todayStr,
+            confirmedDate = if (hasTodayFeed && slot.airsToday) todayStr else "",
+            skippedDate = if (hasTodayFeed && !slot.airsToday) todayStr else "",
             singleDailySlot = slot.singleDailySlot,
             awaitingSchedule = false,
         )

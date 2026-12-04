@@ -76,5 +76,11 @@ class SchedulePickerFilterTest {
         assertEquals("٥:١٥ م / ٦:٥٧ م • ٣٠ دقيقة", formatSlotTimeAndDuration(weeklySlot))
         assertEquals("٦:٥٧ م • ٣٠ دقيقة", formatSlotTimeAndDuration(weeklySlot, specificDay = DayOfWeek.TUESDAY))
         assertEquals("٥:١٥ م • ٣٠ دقيقة", formatSlotTimeAndDuration(weeklySlot, specificDay = DayOfWeek.SUNDAY))
+
+        val threeTimes = weeklySlot.copy(distinctTimes = listOf(10 to 0, 14 to 30, 18 to 57))
+        assertEquals("١٠:٠٠ ص / ٢:٣٠ م / ٦:٥٧ م • ٣٠ دقيقة", formatSlotTimeAndDuration(threeTimes))
+
+        val fourTimes = weeklySlot.copy(distinctTimes = listOf(8 to 0, 12 to 30, 17 to 15, 21 to 0))
+        assertEquals("٥:١٥ م (مواعيد متعددة) • ٣٠ دقيقة", formatSlotTimeAndDuration(fourTimes))
     }
 }

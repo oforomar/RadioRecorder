@@ -193,4 +193,23 @@ class ModelsTest {
         assertEquals("", second.uri)
         assertEquals(0L, second.bytes)
     }
+
+    @Test
+    fun weeklyProgramSlotKeyDistinguishesDifferentRadioProgrammeIds() {
+        val base = WeeklyProgramSlot(
+            scheduleId = "prog_same",
+            radioProgrammeId = "uuid-one",
+            title = "برنامج",
+            hour = 10,
+            minute = 0,
+            durationMin = 30,
+            observedDays = DayOfWeek.MONDAY.bit(),
+            singleDailySlot = true,
+            distinctTimes = listOf(10 to 0),
+            airings = emptyList(),
+            airsToday = false,
+        )
+        val other = base.copy(radioProgrammeId = "uuid-two")
+        assertFalse(base.key == other.key)
+    }
 }

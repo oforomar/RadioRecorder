@@ -411,10 +411,13 @@ object ScheduleSync {
         )
         val rep = sorted.firstOrNull { it.date == todayDate } ?: sorted.first()
         val observedDays = sorted.fold(0) { acc, e -> acc or e.date.dayOfWeek.bit() }
-        val distinctTimes = sorted
-            .map { it.item.hour to it.item.minute }
-            .distinct()
-            .sortedBy { it.first * 60 + it.second }
+        val repTime = rep.item.hour to rep.item.minute
+        val distinctTimes = clusterDistinctTimes(
+            orderedTimes = buildList {
+                add(repTime)
+                sorted.forEach { add(it.item.hour to it.item.minute) }
+            },
+        )
         val airings = sorted.map {
             SlotAiring(
                 date = it.date.toString(),
@@ -440,6 +443,24 @@ object ScheduleSync {
             airings = airings,
             airsToday = sorted.any { it.date == todayDate },
         )
+    }
+
+    /**
+     * Collapses airing times within [maxJitterMin] minutes (circular) into one representative per cluster,
+     * keeping the first-seen representative (seeded with the slot's primary time) and returning sorted times.
+     */
+    internal fun clusterDistinctTimes(
+        orderedTimes: List<Pair<Int, Int>>,
+        maxJitterMin: Int = 10,
+    ): List<Pair<Int, Int>> {
+        val clusters = mutableListOf<Pair<Int, Int>>()
+        for (time in orderedTimes) {
+            val candidateMin = time.first * 60 + time.second
+            if (clusters.none { (h, m) -> circularMinuteDiff(h * 60 + m, candidateMin) <= maxJitterMin }) {
+                clusters.add(time)
+            }
+        }
+        return clusters.sortedBy { it.first * 60 + it.second }
     }
 
     private fun applyToPrograms(ctx: Context, feed: ScheduleFeed) {
