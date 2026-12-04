@@ -126,13 +126,14 @@ object EpisodeSync {
                         }.take(MAX_AUTO_PER_PROGRAM)
 
                         for (occ in candidates) {
-                            val clipStatus = runCatching {
+                            val clipStatusRes = runCatching {
                                 ServerClient.fetchClipStatus(occ.fromMs, occ.toMs)
-                            }.getOrElse {
-                                if (firstError == null) firstError = it
+                            }
+                            if (clipStatusRes.isFailure) {
+                                if (firstError == null) firstError = clipStatusRes.exceptionOrNull()
                                 continue
                             }
-                            if (!clipStatus.available) continue
+                            if (!clipStatusRes.getOrThrow().available) continue
                             _state.value = _state.value.copy(currentTitle = p.name, downloadedCount = downloaded)
                             val res = downloadCustomOccurrenceInternal(
                                 ctx = appCtx,
