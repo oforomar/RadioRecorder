@@ -38,7 +38,7 @@ object Repo {
         prefs = app.getSharedPreferences("settings", Context.MODE_PRIVATE)
         nextIdValue = prefs.getLong("next_id", 1L)
         _programs.value = readArray("programs.json").map { Program.fromJson(it) }
-            .sortedWith(compareBy({ it.hour }, { it.minute }))
+            .sortedWith(compareBy({ it.awaitingSchedule }, { it.hour }, { it.minute }))
         _recordings.value = readArray("recordings.json").map { Recording.fromJson(it) }
             .sortedByDescending { it.startedAt }
     }
@@ -55,7 +55,7 @@ object Repo {
     fun upsert(p: Program): Program = synchronized(lock) {
         val saved = if (p.id == 0L) p.copy(id = newId()) else p
         val list = _programs.value.filterNot { it.id == saved.id } + saved
-        _programs.value = list.sortedWith(compareBy({ it.hour }, { it.minute }))
+        _programs.value = list.sortedWith(compareBy({ it.awaitingSchedule }, { it.hour }, { it.minute }))
         writeArray("programs.json", _programs.value.map { it.toJson() })
         saved
     }

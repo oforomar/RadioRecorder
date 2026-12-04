@@ -33,12 +33,16 @@ object Scheduler {
     const val EXTRA_AIR_DATE = "air_date"
 
     private const val SYNC_REQUEST_CODE = -1001
-    private val CAIRO_ZONE: ZoneId = ZoneId.of("Africa/Cairo")
-    /** Runs daily at 01:30 Cairo time to sync the day's schedule directly from misrquran.gov.eg. */
-    private const val SYNC_HOUR_CAIRO = 1
-    private const val SYNC_MINUTE_CAIRO = 30
+    val CAIRO_ZONE: ZoneId = ZoneId.of("Africa/Cairo")
+    /** Runs daily at 00:05 Cairo time so 00:10-01:30 AM shows update before airing. */
+    private const val SYNC_HOUR_CAIRO = 0
+    private const val SYNC_MINUTE_CAIRO = 5
 
     data class Occurrence(val airDate: LocalDate, val startAt: Long, val endAt: Long)
+
+    /** Synced programs always follow Cairo wall-clock time; manual programs follow the device timezone. */
+    fun zoneFor(p: Program, deviceZone: ZoneId = ZoneId.systemDefault()): ZoneId =
+        if (p.isSynced) CAIRO_ZONE else deviceZone
 
     /**
      * The next airing of [p] after [from].
@@ -52,13 +56,13 @@ object Scheduler {
         lead: Int = Repo.leadMin,
         trail: Int = Repo.trailMin,
         handledUntil: Long = Repo.handledUntil(p.id),
-        zone: ZoneId = ZoneId.systemDefault(),
+        zone: ZoneId = zoneFor(p),
     ): Occurrence? {
-        if (!p.enabled || (p.days and ALL_DAYS) == 0) return null
+        if (!p.enabled || p.awaitingSchedule || (p.days and ALL_DAYS) == 0) return null
         val today = Instant.ofEpochMilli(from).atZone(zone).toLocalDate()
         for (offset in -1L..8L) {
             val day = today.plusDays(offset)
-            if (!p.runsOn(day.dayOfWeek) || p.isSkippedOn(day)) continue
+            if (!p.airsOn(day)) continue
             val air = ZonedDateTime.of(day, LocalTime.of(p.hour, p.minute), zone)
             val start = air.minusMinutes(lead.toLong()).toInstant().toEpochMilli()
             val end = air.plusMinutes((p.durationMin + trail).toLong()).toInstant().toEpochMilli()
@@ -78,7 +82,7 @@ object Scheduler {
         val occ = nextOccurrence(p, from, catchUp && !RecorderState.isActive(p.id))
         if (occ == null) {
             cancel(ctx, p.id)
-            if (p.scheduleId.isNotEmpty()) scheduleDailySync(ctx)
+            if (p.isSynced) scheduleDailySync(ctx)
             return null
         }
         val now = System.currentTimeMillis()
@@ -100,7 +104,7 @@ object Scheduler {
         } catch (e: SecurityException) {
             am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, operation)
         }
-        if (p.scheduleId.isNotEmpty()) scheduleDailySync(ctx)
+        if (p.isSynced) scheduleDailySync(ctx)
         return occ
     }
 
@@ -110,9 +114,9 @@ object Scheduler {
     }
 
     fun hasSyncedPrograms(programs: List<Program> = Repo.programs.value): Boolean =
-        programs.any { it.enabled && it.scheduleId.isNotEmpty() }
+        programs.any { it.enabled && it.isSynced }
 
-    /** Next 01:30 Africa/Cairo strictly more than 1 minute after [from]. */
+    /** Next 00:05 Africa/Cairo strictly more than 1 minute after [from]. */
     fun nextSyncAt(from: Long = System.currentTimeMillis()): Long {
         val nowCairo = Instant.ofEpochMilli(from).atZone(CAIRO_ZONE)
         var target = nowCairo.toLocalDate()

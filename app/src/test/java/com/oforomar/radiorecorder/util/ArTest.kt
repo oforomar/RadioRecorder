@@ -56,4 +56,23 @@ class ArTest {
         assertEquals("أقل من ١ م.ب", Ar.size(512 * 1024L))
         assertEquals("٢ م.ب", Ar.size(2L * 1024 * 1024))
     }
+
+    @Test
+    fun dayCountFollowsArabicPluralRules() {
+        assertEquals("يوم واحد", Ar.dayCount(1))
+        assertEquals("يومان", Ar.dayCount(2))
+        assertEquals("٧ أيام", Ar.dayCount(7))
+        assertEquals("١٤ يوماً", Ar.dayCount(14))
+    }
+
+    @Test
+    fun normalizeSearchStripsDiacriticsTatweelAndUnifiesArabicLetters() {
+        assertEquals("القران الكريم", Ar.normalizeSearch("  القُرْآنُ الـكَـرِيمُ  "))
+        assertEquals("اقروا القران", Ar.normalizeSearch("اقرؤا القرآن"))
+        assertEquals("الاسلام والحياه", Ar.normalizeSearch("الإسلام والحياة"))
+        assertEquals("الاسلام والحياه", Ar.normalizeSearch("الاسلام والحياه"))
+        assertEquals("هدي وبييه ومسووليه", Ar.normalizeSearch("هدى وبيئة ومسؤولية"))
+        assertEquals("ا ا ا ا ي ي ه و", Ar.normalizeSearch("أ إ آ ٱ ى ئ ة ؤ"))
+        assertEquals("abc 123", Ar.normalizeSearch("  ABC\t\n123  "))
+    }
 }

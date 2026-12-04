@@ -57,7 +57,6 @@ import androidx.compose.ui.unit.dp
 import com.oforomar.radiorecorder.data.ProgramActions
 import com.oforomar.radiorecorder.data.Repo
 import com.oforomar.radiorecorder.model.ALL_DAYS
-import com.oforomar.radiorecorder.model.Program
 import com.oforomar.radiorecorder.model.bit
 import com.oforomar.radiorecorder.record.Folders
 import com.oforomar.radiorecorder.util.Ar
@@ -96,7 +95,11 @@ fun EditorScreen(programId: Long?, onDone: () -> Unit) {
         }
     }
     var showTime by rememberSaveable(programId) { mutableStateOf(false) }
+    var timeEdited by rememberSaveable(programId) { mutableStateOf(false) }
     var nameError by rememberSaveable(programId) { mutableStateOf(false) }
+    val showCairoHint = remember(existing) {
+        existing?.isSynced == true && ProgramActions.isDifferentTimezoneFromCairo()
+    }
 
     Scaffold(
         topBar = {
@@ -137,7 +140,7 @@ fun EditorScreen(programId: Long?, onDone: () -> Unit) {
 
             // 2. Time
             Column {
-                Label("موعد البرنامج")
+                Label(if (showCairoHint) "موعد البرنامج (بتوقيت القاهرة)" else "موعد البرنامج")
                 OutlinedButton(
                     onClick = { showTime = true },
                     modifier = Modifier.fillMaxWidth().heightIn(min = 80.dp),
@@ -250,22 +253,19 @@ fun EditorScreen(programId: Long?, onDone: () -> Unit) {
                         Toast.makeText(ctx, "اختر يوماً واحداً على الأقل", Toast.LENGTH_SHORT).show()
                         return@Button
                     }
-                    val trimmedName = name.trim()
-                    val changedSchedule = existing == null ||
-                        existing.name != trimmedName ||
-                        existing.hour != hour ||
-                        existing.minute != minute
+                    val updated = ProgramActions.applyEditorSave(
+                        existing = existing,
+                        name = name,
+                        hour = hour,
+                        minute = minute,
+                        durationMin = duration,
+                        days = finalDays,
+                        folderUri = folderUri,
+                        timeEdited = timeEdited,
+                    )
                     val msg = ProgramActions.saveProgram(
                         ctx = ctx,
-                        program = (existing ?: Program(id = 0, name = "", hour = 0, minute = 0, durationMin = 0)).copy(
-                            name = trimmedName,
-                            hour = hour,
-                            minute = minute,
-                            durationMin = duration,
-                            days = finalDays,
-                            folderUri = folderUri,
-                            skippedDate = if (changedSchedule) "" else existing?.skippedDate.orEmpty(),
-                        ),
+                        program = updated,
                         isNew = existing == null,
                     )
                     Toast.makeText(ctx, msg, Toast.LENGTH_LONG).show()
@@ -282,11 +282,12 @@ fun EditorScreen(programId: Long?, onDone: () -> Unit) {
         TimePickerDialog(
             hour = hour,
             minute = minute,
-            title = "موعد البرنامج",
+            title = if (showCairoHint) "موعد البرنامج (بتوقيت القاهرة)" else "موعد البرنامج",
             onDismiss = { showTime = false },
             onConfirm = { h, m ->
                 hour = h
                 minute = m
+                timeEdited = true
                 showTime = false
             },
         )

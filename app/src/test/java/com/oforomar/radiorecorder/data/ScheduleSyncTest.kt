@@ -1,17 +1,26 @@
 package com.oforomar.radiorecorder.data
 
+import com.oforomar.radiorecorder.model.ALL_DAYS
 import com.oforomar.radiorecorder.model.Program
 import com.oforomar.radiorecorder.model.ScheduleFeed
 import com.oforomar.radiorecorder.model.ScheduleItem
+import com.oforomar.radiorecorder.model.WeeklySchedule
+import com.oforomar.radiorecorder.model.bit
+import kotlinx.coroutines.test.runTest
 import okhttp3.OkHttpClient
+import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.RecordedRequest
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
+import java.time.DayOfWeek
 import java.time.Instant
 import java.time.LocalDate
 
@@ -75,6 +84,35 @@ class ScheduleSyncTest {
     }
 
     @Test
+    fun parseApiFeedExtractsRadioProgrammeIdAndHandlesNull() {
+        val raw = """
+            {
+              "isSuccess": true,
+              "data": [
+                {
+                  "day": "2026-11-30T00:00:00",
+                  "radioProgrammeId": "8d8b7d42-9c3c-4e85-b10a-0f8c09c849f1",
+                  "title": "اقرؤا القرآن",
+                  "fromTime": "05:15 PM",
+                  "toTime": "05:45 PM"
+                },
+                {
+                  "day": "2026-11-30T00:00:00",
+                  "radioProgrammeId": null,
+                  "title": "ابتهال",
+                  "fromTime": "06:00 PM",
+                  "toTime": "06:15 PM"
+                }
+              ]
+            }
+        """.trimIndent()
+        val feed = ScheduleSync.parseApiFeed(raw, fallbackDate = LocalDate.of(2026, 11, 30))
+        assertEquals(2, feed.programs.size)
+        assertEquals("8d8b7d42-9c3c-4e85-b10a-0f8c09c849f1", feed.programs[0].radioProgrammeId)
+        assertEquals("", feed.programs[1].radioProgrammeId)
+    }
+
+    @Test
     fun parseApiFeedRejectsFailureFlagOrMissingData() {
         try {
             ScheduleSync.parseApiFeed("""{"isSuccess": false, "data": []}""")
@@ -102,6 +140,167 @@ class ScheduleSyncTest {
     }
 
     @Test
+    fun mergeIntoWeeklyMaintainsRollingSevenDayWindowAndRoundTripsCache() {
+        val today = LocalDate.of(2026, 12, 7)
+        val tooOld = ScheduleFeed("2026-11-30", "t0", listOf(ScheduleItem("p1", "قديم", 8, 0, 30)))
+        val dayMinus6 = ScheduleFeed("2026-12-01", "t1", listOf(ScheduleItem("p2", "يوم ١", 9, 0, 30, "uuid-1")))
+        val future = ScheduleFeed("2026-12-08", "t2", listOf(ScheduleItem("p3", "غد", 10, 0, 30)))
+        val existing = WeeklySchedule(
+            days = mapOf(tooOld.date to tooOld, dayMinus6.date to dayMinus6, future.date to future),
+            updatedAt = "t0",
+        )
+        val todayFeed = ScheduleFeed("2026-12-07", "t3", listOf(ScheduleItem("p4", "اليوم", 12, 0, 45, "uuid-4")))
+        val fixedNow = Instant.parse("2026-12-07T00:05:00Z")
+
+        val merged = ScheduleSync.mergeIntoWeekly(existing, listOf(todayFeed), today = today, now = fixedNow)
+        assertEquals(setOf("2026-12-07", "2026-12-01"), merged.days.keys)
+        assertEquals(fixedNow.toString(), merged.updatedAt)
+
+        val roundTripped = ScheduleSync.parseCachedWeekly(ScheduleSync.serializeWeekly(merged))
+        assertEquals(merged, roundTripped)
+        assertEquals("uuid-4", roundTripped.feedFor("2026-12-07")!!.programs.first().radioProgrammeId)
+    }
+
+    @Test
+    fun missingDatesForWeekOnlyRequestsUncachedDatesAndFetchDateRangeRunsInParallel() = runTest {
+        val today = LocalDate.of(2026, 12, 7)
+        val cachedDays = (0..6).filter { it % 2 == 0 }.associate { offset ->
+            val d = today.minusDays(offset.toLong()).toString()
+            d to ScheduleFeed(d, "t", listOf(ScheduleItem("p", "برنامج", 10, 0, 30)))
+        }
+        val existing = WeeklySchedule(days = cachedDays)
+
+        val missing = ScheduleSync.missingDatesForWeek(existing, today = today, force = false, todayStale = false)
+        assertEquals(
+            listOf(
+                LocalDate.of(2026, 12, 6),
+                LocalDate.of(2026, 12, 4),
+                LocalDate.of(2026, 12, 2),
+            ),
+            missing,
+        )
+
+        val forced = ScheduleSync.missingDatesForWeek(existing, today = today, force = true)
+        assertEquals(7, forced.size)
+
+        // Verify parallel fetchDateRange for previous-week dates [today-13 .. today-7] via MockWebServer.
+        MockWebServer().use { server ->
+            server.dispatcher = object : Dispatcher() {
+                override fun dispatch(request: RecordedRequest): MockResponse {
+                    val reqDate = JSONObject(request.body.readUtf8()).getString("date")
+                    if (reqDate == "2026-11-26") {
+                        return MockResponse().setResponseCode(500)
+                    }
+                    val body = """
+                        {
+                          "isSuccess": true,
+                          "data": [
+                            {
+                              "day": "${reqDate}T00:00:00",
+                              "radioProgrammeId": "uuid-$reqDate",
+                              "title": "برنامج $reqDate",
+                              "fromTime": "05:00 PM",
+                              "toTime": "05:30 PM"
+                            }
+                          ]
+                        }
+                    """.trimIndent()
+                    return MockResponse().setResponseCode(200).setBody(body)
+                }
+            }
+            server.start()
+
+            val prevDates = (7..13).map { today.minusDays(it.toLong()) }
+            val results = ScheduleSync.fetchDateRange(
+                dates = prevDates,
+                httpClient = OkHttpClient(),
+                url = server.url("/GetByDay").toString(),
+            )
+            assertEquals(7, results.size)
+            assertTrue(results[LocalDate.of(2026, 11, 26)]!!.isFailure)
+            val okCount = results.values.count { it.isSuccess }
+            assertEquals(6, okCount)
+            assertEquals("2026-11-30", results[LocalDate.of(2026, 11, 30)]!!.getOrThrow().date)
+        }
+    }
+
+    @Test
+    fun aggregateWeeklySlotsCollapsesUniqueMultiTimeShowsAndClustersRepeatedTitles() {
+        val sun = LocalDate.of(2026, 11, 29) // Sunday
+        val mon = LocalDate.of(2026, 11, 30) // Monday
+        val tue = LocalDate.of(2026, 12, 1)  // Tuesday
+        val thu = LocalDate.of(2026, 12, 3)  // Thursday (today)
+
+        val iqraId = ScheduleSync.makeProgramId("اقرؤا القرآن")
+        val quranId = ScheduleSync.makeProgramId("القرآن المجود")
+
+        val feeds = mapOf(
+            sun.toString() to ScheduleFeed(
+                date = sun.toString(),
+                updatedAt = "t",
+                programs = listOf(
+                    ScheduleItem(quranId, "القرآن المجود", 6, 0, 45, "uuid-quran"),
+                    ScheduleItem(quranId, "القرآن المجود", 6, 40, 20, "uuid-quran"), // same-day within 90m -> must NOT merge!
+                    ScheduleItem(iqraId, "اقرؤا القرآن", 17, 15, 30, "uuid-iqra"),
+                    ScheduleItem(quranId, "القرآن المجود", 20, 30, 45, "uuid-quran"),
+                ),
+            ),
+            mon.toString() to ScheduleFeed(
+                date = mon.toString(),
+                updatedAt = "t",
+                programs = listOf(
+                    ScheduleItem(quranId, "القرآن المجود", 6, 10, 45, "uuid-quran"),
+                    ScheduleItem(quranId, "القرآن المجود", 20, 45, 45, "uuid-quran"),
+                ),
+            ),
+            tue.toString() to ScheduleFeed(
+                date = tue.toString(),
+                updatedAt = "t",
+                programs = listOf(
+                    // >90m shift from 17:15 -> 18:57 (102 minutes): still collapses into ONE slot!
+                    ScheduleItem(iqraId, "اقرؤا القرآن", 18, 57, 30, "uuid-iqra"),
+                ),
+            ),
+            thu.toString() to ScheduleFeed(
+                date = thu.toString(),
+                updatedAt = "t",
+                programs = listOf(
+                    ScheduleItem(iqraId, "اقرؤا القرآن", 17, 15, 30, "uuid-iqra"),
+                    ScheduleItem(quranId, "القرآن المجود", 20, 30, 45, "uuid-quran"),
+                ),
+            ),
+        )
+
+        val slots = ScheduleSync.aggregateWeeklySlots(feeds, todayDate = thu)
+
+        // Unique once-per-day show collapses into 1 slot despite >90m Tuesday shift.
+        val iqraSlots = slots.filter { it.title == "اقرؤا القرآن" }
+        assertEquals(1, iqraSlots.size)
+        val iqra = iqraSlots.first()
+        assertTrue(iqra.singleDailySlot)
+        assertTrue(iqra.airsToday)
+        assertEquals(17, iqra.hour)
+        assertEquals(15, iqra.minute)
+        assertEquals(
+            DayOfWeek.SUNDAY.bit() or DayOfWeek.TUESDAY.bit() or DayOfWeek.THURSDAY.bit(),
+            iqra.observedDays,
+        )
+        assertEquals(listOf(17 to 15, 18 to 57), iqra.distinctTimes)
+
+        // Repeated-per-day title produces 3 distinct slots: 06:00/06:10, 06:40 (never merged with 06:00!), and 20:30/20:45.
+        val quranSlots = slots.filter { it.title == "القرآن المجود" }
+        assertEquals(3, quranSlots.size)
+        assertTrue(quranSlots.all { !it.singleDailySlot })
+
+        val eveningQuran = quranSlots.first { it.hour == 20 }
+        assertTrue(eveningQuran.airsToday)
+        assertEquals(
+            DayOfWeek.SUNDAY.bit() or DayOfWeek.MONDAY.bit() or DayOfWeek.THURSDAY.bit(),
+            eveningQuran.observedDays,
+        )
+    }
+
+    @Test
     fun circularMinuteDiffHandlesMidnightWraparound() {
         assertEquals(0, ScheduleSync.circularMinuteDiff(600, 600))
         assertEquals(20, ScheduleSync.circularMinuteDiff(23 * 60 + 50, 10))
@@ -124,14 +323,17 @@ class ScheduleSyncTest {
         )
 
         val morningQuran = Program(id = 1, name = "القرآن المجود", hour = 6, minute = 0, durationMin = 45, scheduleId = quranId, slotMinutes = 6 * 60)
-        val eveningQuranUnchanged = Program(id = 2, name = "القرآن المجود", hour = 20, minute = 30, durationMin = 45, scheduleId = quranId, slotMinutes = 20 * 60 + 30)
+        val eveningQuranAlreadyConfirmed = Program(
+            id = 2, name = "القرآن المجود", hour = 20, minute = 30, durationMin = 45,
+            scheduleId = quranId, slotMinutes = 20 * 60 + 30, confirmedDate = "2026-11-30",
+        )
         val midnightIbtihal = Program(id = 3, name = "ابتهال", hour = 23, minute = 50, durationMin = 20, scheduleId = ibtihalId, slotMinutes = 23 * 60 + 50)
         val tooFarDrift = Program(id = 4, name = "القرآن المجود", hour = 14, minute = 0, durationMin = 30, scheduleId = quranId, slotMinutes = 14 * 60)
         val manualProgram = Program(id = 5, name = "القرآن المجود", hour = 6, minute = 0, durationMin = 30, scheduleId = "")
         val missingProgram = Program(id = 6, name = "برنامج أسبوعي", hour = 10, minute = 0, durationMin = 30, scheduleId = "prog_missing", slotMinutes = 600)
 
         val updates = ScheduleSync.computeProgramUpdates(
-            listOf(morningQuran, eveningQuranUnchanged, midnightIbtihal, tooFarDrift, manualProgram, missingProgram),
+            listOf(morningQuran, eveningQuranAlreadyConfirmed, midnightIbtihal, tooFarDrift, manualProgram, missingProgram),
             feed,
         )
 
@@ -143,6 +345,7 @@ class ScheduleSyncTest {
         assertEquals(50, updatedMorning.durationMin)
         assertEquals(6 * 60 + 15, updatedMorning.slotMinutes)
         assertEquals("", updatedMorning.skippedDate)
+        assertEquals("2026-11-30", updatedMorning.confirmedDate)
 
         val updatedMidnight = updates.first { it.id == 3L }
         assertEquals(0, updatedMidnight.hour)
@@ -150,6 +353,7 @@ class ScheduleSyncTest {
         assertEquals(15, updatedMidnight.durationMin)
         assertEquals(5, updatedMidnight.slotMinutes)
         assertEquals("", updatedMidnight.skippedDate)
+        assertEquals("2026-11-30", updatedMidnight.confirmedDate)
 
         val skippedTooFar = updates.first { it.id == 4L }
         assertEquals(14, skippedTooFar.hour)
@@ -164,6 +368,148 @@ class ScheduleSyncTest {
         assertEquals(30, skippedMissing.durationMin)
         assertEquals(600, skippedMissing.slotMinutes)
         assertEquals("2026-11-30", skippedMissing.skippedDate)
+
+        // Running sync a second time on the same day is a no-op.
+        val secondRun = ScheduleSync.computeProgramUpdates(updates, feed)
+        assertTrue(secondRun.isEmpty())
+    }
+
+    @Test
+    fun computeProgramUpdatesFollowsLargeShiftForSingleDailySlotOnlyWhenSingleCandidate() {
+        val iqraId = ScheduleSync.makeProgramId("اقرؤا القرآن")
+        val iqraSingle = Program(
+            id = 1,
+            name = "اقرؤا القرآن",
+            hour = 17,
+            minute = 15,
+            durationMin = 30,
+            scheduleId = iqraId,
+            radioProgrammeId = "uuid-iqra",
+            slotMinutes = 17 * 60 + 15,
+            observedDays = DayOfWeek.SUNDAY.bit() or DayOfWeek.THURSDAY.bit(),
+            singleDailySlot = true,
+        )
+
+        // Tuesday: shifted 102 minutes to 18:57 with only 1 candidate -> follows shift and learns Tuesday!
+        val tuesdayFeed = ScheduleFeed(
+            date = "2026-12-01",
+            updatedAt = "t",
+            programs = listOf(ScheduleItem(iqraId, "اقرؤا القرآن", 18, 57, 35, "uuid-iqra")),
+        )
+        val tuesdayUpdates = ScheduleSync.computeProgramUpdates(listOf(iqraSingle), tuesdayFeed)
+        assertEquals(1, tuesdayUpdates.size)
+        val shifted = tuesdayUpdates.first()
+        assertEquals(18, shifted.hour)
+        assertEquals(57, shifted.minute)
+        assertEquals(35, shifted.durationMin)
+        assertEquals(18 * 60 + 57, shifted.slotMinutes)
+        assertEquals("2026-12-01", shifted.confirmedDate)
+        assertEquals("", shifted.skippedDate)
+        assertTrue((shifted.observedDays and DayOfWeek.TUESDAY.bit()) != 0)
+
+        // Two candidates on same day both >90m away -> does NOT blindly guess; marks skipped.
+        val ambiguousFeed = ScheduleFeed(
+            date = "2026-12-02",
+            updatedAt = "t",
+            programs = listOf(
+                ScheduleItem(iqraId, "اقرؤا القرآن", 8, 0, 30, "uuid-iqra"),
+                ScheduleItem(iqraId, "اقرؤا القرآن", 22, 0, 30, "uuid-iqra"),
+            ),
+        )
+        val ambiguousUpdates = ScheduleSync.computeProgramUpdates(listOf(iqraSingle), ambiguousFeed)
+        assertEquals(1, ambiguousUpdates.size)
+        assertEquals("2026-12-02", ambiguousUpdates.first().skippedDate)
+
+        // Same >90m shift when singleDailySlot = false -> does NOT follow; marks skipped.
+        val multiSlot = iqraSingle.copy(singleDailySlot = false)
+        val nonSingleUpdates = ScheduleSync.computeProgramUpdates(listOf(multiSlot), tuesdayFeed)
+        assertEquals(1, nonSingleUpdates.size)
+        assertEquals("2026-12-01", nonSingleUpdates.first().skippedDate)
+    }
+
+    @Test
+    fun computeProgramUpdatesMatchesByRadioProgrammeIdFirstThenArabicNormalizedTitle() {
+        val renamedFeed = ScheduleFeed(
+            date = "2026-12-01",
+            updatedAt = "t",
+            programs = listOf(
+                ScheduleItem("prog_new_title", "اقرأ القرآن - حلقة خاصة", 17, 30, 40, "uuid-iqra"),
+                ScheduleItem("prog_islam_new", "الإسلام والحياة", 15, 10, 48, "uuid-islam"),
+            ),
+        )
+
+        val byRadioId = Program(
+            id = 1,
+            name = "اقرؤا القرآن",
+            hour = 17,
+            minute = 15,
+            durationMin = 30,
+            scheduleId = "prog_old",
+            radioProgrammeId = "uuid-iqra",
+            slotMinutes = 17 * 60 + 15,
+            singleDailySlot = true,
+        )
+        val byNormalizedTitle = Program(
+            id = 2,
+            name = "الاسلام والحياه", // no hamza / ha instead of ta-marbuta
+            hour = 15,
+            minute = 5,
+            durationMin = 48,
+            scheduleId = "prog_unmatched_hash",
+            slotMinutes = 15 * 60 + 5,
+            singleDailySlot = true,
+        )
+
+        val updates = ScheduleSync.computeProgramUpdates(listOf(byRadioId, byNormalizedTitle), renamedFeed)
+        assertEquals(2, updates.size)
+
+        val u1 = updates.first { it.id == 1L }
+        assertEquals(17, u1.hour)
+        assertEquals(30, u1.minute)
+        assertEquals(40, u1.durationMin)
+        assertEquals("2026-12-01", u1.confirmedDate)
+
+        val u2 = updates.first { it.id == 2L }
+        assertEquals(15, u2.hour)
+        assertEquals(10, u2.minute)
+        assertEquals("uuid-islam", u2.radioProgrammeId)
+        assertEquals("2026-12-01", u2.confirmedDate)
+    }
+
+    @Test
+    fun computeProgramUpdatesLocksAwaitingScheduleOnFirstAppearance() {
+        val awaiting = ProgramActions.buildAwaitingProgram("حديث الروح")
+        assertTrue(awaiting.awaitingSchedule)
+
+        // Absent on day 1 -> stays awaiting with no update.
+        val absentFeed = ScheduleFeed(
+            date = "2026-11-30",
+            updatedAt = "t",
+            programs = listOf(ScheduleItem("prog_other", "برنامج آخر", 10, 0, 30)),
+        )
+        assertTrue(ScheduleSync.computeProgramUpdates(listOf(awaiting), absentFeed).isEmpty())
+
+        // Appears on day 2 -> locks onto time/duration/slot/radioProgrammeId and clears awaitingSchedule!
+        val appearFeed = ScheduleFeed(
+            date = "2026-12-01",
+            updatedAt = "t",
+            programs = listOf(
+                ScheduleItem("prog_hadith", "حَدِيثُ الرُّوح", 21, 30, 25, "uuid-hadith"),
+            ),
+        )
+        val updates = ScheduleSync.computeProgramUpdates(listOf(awaiting), appearFeed)
+        assertEquals(1, updates.size)
+        val locked = updates.first()
+        assertFalse(locked.awaitingSchedule)
+        assertEquals(21, locked.hour)
+        assertEquals(30, locked.minute)
+        assertEquals(25, locked.durationMin)
+        assertEquals(21 * 60 + 30, locked.slotMinutes)
+        assertEquals("prog_hadith", locked.scheduleId)
+        assertEquals("uuid-hadith", locked.radioProgrammeId)
+        assertTrue(locked.singleDailySlot)
+        assertEquals("2026-12-01", locked.confirmedDate)
+        assertEquals("", locked.skippedDate)
     }
 
     @Test
@@ -171,7 +517,7 @@ class ScheduleSyncTest {
         val quranId = ScheduleSync.makeProgramId("القرآن المجود")
         val feed = ScheduleFeed(
             date = "2026-12-01",
-            updatedAt = "2026-12-01T01:30:00Z",
+            updatedAt = "2026-12-01T00:05:00Z",
             programs = listOf(
                 ScheduleItem(quranId, "القرآن المجود", hour = 20, minute = 30, durationMin = 45),
             ),
@@ -202,6 +548,7 @@ class ScheduleSyncTest {
         assertEquals(1, updates.size)
         assertEquals(1L, updates[0].id)
         assertEquals("", updates[0].skippedDate)
+        assertEquals("2026-12-01", updates[0].confirmedDate)
 
         // Blank feed date never marks missing programs skipped.
         val blankDateFeed = feed.copy(date = "")
@@ -226,7 +573,7 @@ class ScheduleSyncTest {
     }
 
     @Test
-    fun fetchFeedPostsJsonWithExpectedHeadersAndHandlesErrors() {
+    fun fetchFeedPostsExplicitDateValidatesDateMatchAndHandlesErrors() {
         MockWebServer().use { server ->
             server.enqueue(
                 MockResponse()
@@ -236,22 +583,47 @@ class ScheduleSyncTest {
             )
             server.start()
 
+            val targetDate = LocalDate.of(2026, 11, 30)
             val feed = ScheduleSync.fetchFeed(
+                date = targetDate,
                 httpClient = OkHttpClient(),
                 url = server.url("/api/RadioProgrammeSchedule/GetByDay").toString(),
             )
             assertEquals(5, feed.programs.size)
+            assertEquals("2026-11-30", feed.date)
 
             val recorded = server.takeRequest()
             assertEquals("POST", recorded.method)
-            assertEquals("{}", recorded.body.readUtf8())
+            assertEquals("""{"date":"2026-11-30"}""", recorded.body.readUtf8())
             assertEquals("https://misrquran.gov.eg", recorded.getHeader("Origin"))
             assertEquals("application/json", recorded.getHeader("Accept"))
+
+            // Date mismatch error (API still serving yesterday's schedule after midnight)
+            server.enqueue(
+                MockResponse()
+                    .setResponseCode(200)
+                    .addHeader("Content-Type", "application/json")
+                    .setBody(fixture("misrquran_get_by_day.json")),
+            )
+            try {
+                ScheduleSync.fetchFeed(
+                    date = LocalDate.of(2026, 12, 1),
+                    httpClient = OkHttpClient(),
+                    url = server.url("/mismatch").toString(),
+                )
+                fail("Expected date mismatch failure")
+            } catch (e: IllegalStateException) {
+                assertTrue(e.message!!.contains("mismatch"))
+            }
 
             // Non-200 error
             server.enqueue(MockResponse().setResponseCode(503))
             try {
-                ScheduleSync.fetchFeed(httpClient = OkHttpClient(), url = server.url("/fail").toString())
+                ScheduleSync.fetchFeed(
+                    date = targetDate,
+                    httpClient = OkHttpClient(),
+                    url = server.url("/fail").toString(),
+                )
                 fail("Expected HTTP 503 failure")
             } catch (e: IllegalStateException) {
                 assertTrue(e.message!!.contains("HTTP 503"))
@@ -260,7 +632,11 @@ class ScheduleSyncTest {
             // Empty schedule error
             server.enqueue(MockResponse().setResponseCode(200).setBody("""{"isSuccess": true, "data": []}"""))
             try {
-                ScheduleSync.fetchFeed(httpClient = OkHttpClient(), url = server.url("/empty").toString())
+                ScheduleSync.fetchFeed(
+                    date = targetDate,
+                    httpClient = OkHttpClient(),
+                    url = server.url("/empty").toString(),
+                )
                 fail("Expected empty schedule failure")
             } catch (e: IllegalStateException) {
                 assertTrue(e.message!!.contains("Empty schedule"))

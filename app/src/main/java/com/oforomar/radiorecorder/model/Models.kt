@@ -25,11 +25,48 @@ data class Program(
     val slotMinutes: Int = -1,
     /** ISO date (YYYY-MM-DD) when a synced schedule confirmed this program is not airing. */
     val skippedDate: String = "",
+    /** Stable UUID from api.misrquran.gov.eg when available. */
+    val radioProgrammeId: String = "",
+    /** Bitmask of weekdays observed in the synced schedule (0 = unknown / not yet observed). */
+    val observedDays: Int = 0,
+    /** ISO date (YYYY-MM-DD) when a synced schedule confirmed this program is airing. */
+    val confirmedDate: String = "",
+    /** True when this title airs at most once per day, allowing sync to follow >90m shifts. */
+    val singleDailySlot: Boolean = false,
+    /** True when added by name while absent from the schedule; sync locks onto it once it appears. */
+    val awaitingSchedule: Boolean = false,
 ) {
+    val isSynced: Boolean
+        get() = scheduleId.isNotEmpty() || radioProgrammeId.isNotEmpty() || awaitingSchedule
+
     fun runsOn(day: DayOfWeek): Boolean = (days and day.bit()) != 0
 
     fun isSkippedOn(date: LocalDate): Boolean =
-        scheduleId.isNotEmpty() && skippedDate.isNotEmpty() && skippedDate == date.toString()
+        isSynced && skippedDate.isNotEmpty() && skippedDate == date.toString()
+
+    fun isConfirmedOn(date: LocalDate): Boolean =
+        isSynced && confirmedDate.isNotEmpty() && confirmedDate == date.toString()
+
+    /** Effective weekday bitmask used for display and offline fallback. */
+    fun effectiveDaysMask(): Int =
+        if (isSynced && days == ALL_DAYS && observedDays != 0) observedDays else days
+
+    fun usuallyRunsOn(day: DayOfWeek): Boolean = (effectiveDaysMask() and day.bit()) != 0
+
+    /**
+     * Whether this program should air on [date]:
+     * - Awaiting-schedule programs never air until daily sync locks onto their time.
+     * - Manual programs simply follow [days].
+     * - Synced programs skip [skippedDate], always air on [confirmedDate] (respecting explicit day locks),
+     *   and fall back to [observedDays] when auto-managed ([days] == [ALL_DAYS]) for accurate display and offline safety.
+     */
+    fun airsOn(date: LocalDate): Boolean {
+        if (awaitingSchedule) return false
+        if (!isSynced) return runsOn(date.dayOfWeek)
+        if (isSkippedOn(date)) return false
+        if (isConfirmedOn(date)) return runsOn(date.dayOfWeek)
+        return usuallyRunsOn(date.dayOfWeek)
+    }
 
     fun toJson(): JSONObject = JSONObject()
         .put("id", id)
@@ -43,6 +80,11 @@ data class Program(
         .put("scheduleId", scheduleId)
         .put("slotMinutes", slotMinutes)
         .put("skippedDate", skippedDate)
+        .put("radioProgrammeId", radioProgrammeId)
+        .put("observedDays", observedDays)
+        .put("confirmedDate", confirmedDate)
+        .put("singleDailySlot", singleDailySlot)
+        .put("awaitingSchedule", awaitingSchedule)
 
     companion object {
         fun fromJson(o: JSONObject) = Program(
@@ -57,6 +99,11 @@ data class Program(
             scheduleId = o.optString("scheduleId", ""),
             slotMinutes = o.optInt("slotMinutes", -1),
             skippedDate = o.optString("skippedDate", ""),
+            radioProgrammeId = o.optString("radioProgrammeId", ""),
+            observedDays = o.optInt("observedDays", 0),
+            confirmedDate = o.optString("confirmedDate", ""),
+            singleDailySlot = o.optBoolean("singleDailySlot", false),
+            awaitingSchedule = o.optBoolean("awaitingSchedule", false),
         )
     }
 }
@@ -67,6 +114,7 @@ data class ScheduleItem(
     val hour: Int,
     val minute: Int,
     val durationMin: Int,
+    val radioProgrammeId: String = "",
 ) {
     val startMinutes: Int get() = hour * 60 + minute
 }
@@ -76,6 +124,42 @@ data class ScheduleFeed(
     val updatedAt: String,
     val programs: List<ScheduleItem>,
 )
+
+data class WeeklySchedule(
+    val days: Map<String, ScheduleFeed> = emptyMap(),
+    val updatedAt: String = "",
+) {
+    fun feedFor(date: String): ScheduleFeed? = days[date]
+}
+
+data class SlotAiring(
+    val date: String,
+    val dayOfWeek: DayOfWeek,
+    val hour: Int,
+    val minute: Int,
+    val durationMin: Int,
+) {
+    val startMinutes: Int get() = hour * 60 + minute
+}
+
+data class WeeklyProgramSlot(
+    val scheduleId: String,
+    val radioProgrammeId: String,
+    val title: String,
+    val hour: Int,
+    val minute: Int,
+    val durationMin: Int,
+    val observedDays: Int,
+    val singleDailySlot: Boolean,
+    val distinctTimes: List<Pair<Int, Int>>,
+    val airings: List<SlotAiring>,
+    val airsToday: Boolean,
+) {
+    val startMinutes: Int get() = hour * 60 + minute
+    val key: String get() = "${scheduleId}_${startMinutes}_${if (singleDailySlot) "s" else "m"}"
+
+    fun airingOn(day: DayOfWeek): SlotAiring? = airings.firstOrNull { it.dayOfWeek == day }
+}
 
 enum class RecStatus { OK, PARTIAL, STOPPED, FAILED }
 
