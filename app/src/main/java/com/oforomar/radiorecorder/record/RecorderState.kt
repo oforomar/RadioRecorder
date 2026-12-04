@@ -26,6 +26,7 @@ object RecorderState {
         val endAt: Long,
         val bytes: Long,
         val connected: Boolean,
+        val startedAt: Long = 0L,
     )
 
     data class TestResult(val ok: Boolean, val message: String, val uri: String)

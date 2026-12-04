@@ -20,6 +20,7 @@ import javax.net.ssl.SSLException
 
 /** One recording in progress. Fields touched from several threads are volatile. */
 class Session(val req: RecordRequest) {
+    val startedAt: Long = System.currentTimeMillis()
     @Volatile var endAt: Long = req.endAt
     @Volatile var stopped: Boolean = false
     @Volatile var call: Call? = null

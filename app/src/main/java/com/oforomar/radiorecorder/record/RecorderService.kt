@@ -148,6 +148,7 @@ class RecorderService : Service() {
                     endAt = s.endAt,
                     bytes = s.bytes,
                     connected = s.connected,
+                    startedAt = s.startedAt,
                 )
             },
         )

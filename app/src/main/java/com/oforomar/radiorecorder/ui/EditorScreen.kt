@@ -1,9 +1,12 @@
 package com.oforomar.radiorecorder.ui
 
+import android.net.Uri
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import android.net.Uri
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -15,28 +18,31 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Add
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -47,12 +53,11 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
-import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextDirection
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.dp
 import com.oforomar.radiorecorder.data.ProgramActions
 import com.oforomar.radiorecorder.data.Repo
@@ -66,7 +71,11 @@ import kotlinx.coroutines.withContext
 /** Add or edit a program: name, time, duration — days are "every day" unless asked otherwise. */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
-fun EditorScreen(programId: Long?, onDone: () -> Unit) {
+fun EditorScreen(
+    programId: Long?,
+    onBack: () -> Unit,
+    onSaved: () -> Unit,
+) {
     val ctx = LocalContext.current
     val existing = remember(programId) { programId?.let { Repo.program(it) } }
 
@@ -97,34 +106,91 @@ fun EditorScreen(programId: Long?, onDone: () -> Unit) {
     var showTime by rememberSaveable(programId) { mutableStateOf(false) }
     var timeEdited by rememberSaveable(programId) { mutableStateOf(false) }
     var nameError by rememberSaveable(programId) { mutableStateOf(false) }
+    var daysError by rememberSaveable(programId) { mutableStateOf(false) }
     val showCairoHint = remember(existing) {
         existing?.isSynced == true && ProgramActions.isDifferentTimezoneFromCairo()
     }
 
+    fun submit() {
+        val missingName = name.isBlank()
+        val finalDays = if (specificDays) days else ALL_DAYS
+        val missingDays = finalDays == 0
+        nameError = missingName
+        daysError = missingDays
+        if (missingName || missingDays) return
+
+        val updated = ProgramActions.applyEditorSave(
+            existing = existing,
+            name = name,
+            hour = hour,
+            minute = minute,
+            durationMin = duration,
+            days = finalDays,
+            folderUri = folderUri,
+            timeEdited = timeEdited,
+        )
+        val msg = ProgramActions.saveProgram(
+            ctx = ctx,
+            program = updated,
+            isNew = existing == null,
+        )
+        Toast.makeText(ctx, msg, Toast.LENGTH_LONG).show()
+        onSaved()
+    }
+
     Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             TopAppBar(
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.background,
+                ),
                 title = { Text(if (existing == null) "برنامج جديد" else "تعديل البرنامج") },
                 navigationIcon = {
-                    IconButton(onClick = onDone) {
+                    IconButton(onClick = onBack) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "رجوع")
                     }
                 },
             )
+        },
+        bottomBar = {
+            Surface(color = MaterialTheme.colorScheme.surfaceContainer) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .navigationBarsPadding()
+                        .imePadding(),
+                ) {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    Button(
+                        onClick = { submit() },
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 20.dp, vertical = 12.dp)
+                            .heightIn(min = 56.dp),
+                    ) {
+                        Text(
+                            text = if (existing == null) "إضافة البرنامج" else "حفظ التعديلات",
+                            style = MaterialTheme.typography.labelLarge,
+                        )
+                    }
+                }
+            }
         },
     ) { padding ->
         Column(
             Modifier
                 .fillMaxSize()
                 .padding(padding)
-                .imePadding()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp, vertical = 12.dp),
+                .padding(horizontal = 20.dp, vertical = 12.dp)
+                .animateContentSize(),
             verticalArrangement = Arrangement.spacedBy(22.dp),
         ) {
             // 1. Name
             Column {
-                Label("اسم البرنامج")
+                SectionHeader("اسم البرنامج")
                 OutlinedTextField(
                     value = name,
                     onValueChange = { name = it; nameError = false },
@@ -133,43 +199,66 @@ fun EditorScreen(programId: Long?, onDone: () -> Unit) {
                     isError = nameError,
                     supportingText = { Text(if (nameError) "اكتب اسماً للبرنامج" else "يُحفظ التسجيل بهذا الاسم") },
                     textStyle = MaterialTheme.typography.titleMedium,
-                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, imeAction = ImeAction.Done),
+                    shape = RoundedCornerShape(14.dp),
+                    keyboardOptions = KeyboardOptions(
+                        capitalization = KeyboardCapitalization.Sentences,
+                        imeAction = ImeAction.Done,
+                    ),
                     modifier = Modifier.fillMaxWidth(),
                 )
             }
 
-            // 2. Time
+            // 2. Time — clean 16dp tonal card instead of a stretched pill button.
             Column {
-                Label(if (showCairoHint) "موعد البرنامج (بتوقيت القاهرة)" else "موعد البرنامج")
-                OutlinedButton(
+                SectionHeader(if (showCairoHint) "موعد البرنامج (بتوقيت القاهرة)" else "موعد البرنامج")
+                Surface(
                     onClick = { showTime = true },
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 80.dp),
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 76.dp),
                 ) {
-                    Text(Ar.time(hour, minute), style = MaterialTheme.typography.displaySmall)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(horizontal = 18.dp, vertical = 14.dp),
+                    ) {
+                        Icon(
+                            ClockIcon,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(24.dp),
+                        )
+                        Spacer(Modifier.width(14.dp))
+                        Text(
+                            text = Ar.time(hour, minute),
+                            style = MaterialTheme.typography.displaySmall,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Text(
+                            text = "تغيير",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
                 }
             }
 
             // 3. Duration
             Column {
-                Label("مدة التسجيل")
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    FilledTonalIconButton(
-                        onClick = { duration = (duration - 5).coerceAtLeast(5) },
-                        modifier = Modifier.size(60.dp),
-                    ) { Text("−", style = MaterialTheme.typography.headlineSmall) }
-                    Text(
-                        Ar.duration(duration),
-                        style = MaterialTheme.typography.titleLarge,
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier.weight(1f),
-                    )
-                    FilledTonalIconButton(
-                        onClick = { duration = (duration + 5).coerceAtMost(600) },
-                        modifier = Modifier.size(60.dp),
-                    ) { Icon(Icons.Default.Add, contentDescription = "زيادة") }
-                }
-                Spacer(Modifier.height(8.dp))
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                MinuteStepper(
+                    title = "مدة التسجيل",
+                    valueText = Ar.duration(duration),
+                    canDecrease = duration > 5,
+                    canIncrease = duration < 600,
+                    onDecrease = { duration = (duration - 5).coerceAtLeast(5) },
+                    onIncrease = { duration = (duration + 5).coerceAtMost(600) },
+                )
+                Spacer(Modifier.height(10.dp))
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
                     listOf(15, 30, 45, 60, 90, 120).forEach { m ->
                         FilterChip(
                             selected = duration == m,
@@ -180,27 +269,56 @@ fun EditorScreen(programId: Long?, onDone: () -> Unit) {
                 }
             }
 
-            // 4. Days
+            // 4. Days — full-row accessible radio touch targets + inline validation.
             Column {
-                Label("أيام التسجيل")
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    RadioButton(selected = !specificDays, onClick = { specificDays = false })
-                    Text("كل يوم", style = MaterialTheme.typography.bodyLarge)
-                    Spacer(Modifier.size(24.dp))
-                    RadioButton(selected = specificDays, onClick = {
-                        specificDays = true
-                        if (days == ALL_DAYS) days = 0
-                    })
-                    Text("أيام محددة", style = MaterialTheme.typography.bodyLarge)
+                SectionHeader("أيام التسجيل")
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    RadioOptionCard(
+                        label = "كل يوم",
+                        selected = !specificDays,
+                        onSelect = {
+                            specificDays = false
+                            daysError = false
+                        },
+                        modifier = Modifier.weight(1f),
+                    )
+                    RadioOptionCard(
+                        label = "أيام محددة",
+                        selected = specificDays,
+                        onSelect = {
+                            specificDays = true
+                            if (days == ALL_DAYS) days = 0
+                        },
+                        modifier = Modifier.weight(1f),
+                    )
                 }
-                if (specificDays) {
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Ar.week.forEach { d ->
-                            val on = (days and d.bit()) != 0
-                            FilterChip(
-                                selected = on,
-                                onClick = { days = days xor d.bit() },
-                                label = { Text(Ar.dayName(d)) },
+                AnimatedVisibility(visible = specificDays) {
+                    Column(modifier = Modifier.padding(top = 10.dp)) {
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Ar.week.forEach { d ->
+                                val on = (days and d.bit()) != 0
+                                FilterChip(
+                                    selected = on,
+                                    onClick = {
+                                        days = days xor d.bit()
+                                        if (days != 0) daysError = false
+                                    },
+                                    label = { Text(Ar.dayName(d)) },
+                                )
+                            }
+                        }
+                        if (daysError) {
+                            Text(
+                                text = "اختر يوماً واحداً على الأقل",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.padding(top = 6.dp),
                             )
                         }
                     }
@@ -208,73 +326,17 @@ fun EditorScreen(programId: Long?, onDone: () -> Unit) {
             }
 
             // 5. Save location
-            Column {
-                Label("مكان الحفظ")
-                OutlinedButton(
-                    onClick = {
-                        pickFolder.launch(if (folderUri.isEmpty()) Folders.musicInitialUri else Uri.parse(folderUri))
-                    },
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 64.dp),
-                ) {
-                    Icon(FolderIcon, contentDescription = null)
-                    Spacer(Modifier.size(10.dp))
-                    Text(
-                        Folders.labelFor(name.ifBlank { "اسم البرنامج" }, folderUri),
-                        style = MaterialTheme.typography.bodyLarge.merge(TextStyle(textDirection = TextDirection.Content)),
-                        modifier = Modifier.weight(1f),
-                    )
-                }
-                Text(
-                    when {
-                        folderUri.isEmpty() -> "المجلد الافتراضي. اضغط لاختيار مجلد آخر لهذا البرنامج."
-                        !folderOk -> "هذا المجلد لم يعد متاحاً — اختر مجلداً آخر، وإلا ستُحفظ التسجيلات في المجلد الافتراضي."
-                        else -> "تُحفظ تسجيلات هذا البرنامج مباشرة في هذا المجلد."
-                    },
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = if (folderUri.isNotEmpty() && !folderOk) MaterialTheme.colorScheme.error
-                    else MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(top = 6.dp),
-                )
-                if (folderUri.isNotEmpty()) {
-                    TextButton(onClick = { folderUri = ""; folderOk = true }) {
-                        Text("الرجوع إلى المجلد الافتراضي")
-                    }
-                }
-            }
-
-            Button(
-                onClick = {
-                    if (name.isBlank()) {
-                        nameError = true
-                        return@Button
-                    }
-                    val finalDays = if (specificDays) days else ALL_DAYS
-                    if (finalDays == 0) {
-                        Toast.makeText(ctx, "اختر يوماً واحداً على الأقل", Toast.LENGTH_SHORT).show()
-                        return@Button
-                    }
-                    val updated = ProgramActions.applyEditorSave(
-                        existing = existing,
-                        name = name,
-                        hour = hour,
-                        minute = minute,
-                        durationMin = duration,
-                        days = finalDays,
-                        folderUri = folderUri,
-                        timeEdited = timeEdited,
-                    )
-                    val msg = ProgramActions.saveProgram(
-                        ctx = ctx,
-                        program = updated,
-                        isNew = existing == null,
-                    )
-                    Toast.makeText(ctx, msg, Toast.LENGTH_LONG).show()
-                    onDone()
+            FolderPickerField(
+                programTitle = name.ifBlank { "اسم البرنامج" },
+                folderUri = folderUri,
+                folderOk = folderOk,
+                onPickFolder = {
+                    pickFolder.launch(if (folderUri.isEmpty()) Folders.musicInitialUri else Uri.parse(folderUri))
                 },
-                modifier = Modifier.fillMaxWidth().heightIn(min = 64.dp),
-            ) {
-                Text("حفظ", style = MaterialTheme.typography.titleMedium)
-            }
+                onResetFolder = { folderUri = ""; folderOk = true },
+            )
+
+            Spacer(Modifier.height(8.dp))
         }
     }
 
@@ -295,11 +357,39 @@ fun EditorScreen(programId: Long?, onDone: () -> Unit) {
 }
 
 @Composable
-private fun Label(text: String) {
-    Text(
-        text,
-        style = MaterialTheme.typography.titleMedium,
-        color = MaterialTheme.colorScheme.primary,
-        modifier = Modifier.padding(bottom = 8.dp),
-    )
+private fun RadioOptionCard(
+    label: String,
+    selected: Boolean,
+    onSelect: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = if (selected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+        else MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(
+            width = if (selected) 1.5.dp else 1.dp,
+            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
+        ),
+        modifier = modifier
+            .clip(RoundedCornerShape(14.dp))
+            .selectable(
+                selected = selected,
+                onClick = onSelect,
+                role = Role.RadioButton,
+            ),
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+        ) {
+            RadioButton(selected = selected, onClick = null)
+            Spacer(Modifier.width(6.dp))
+            Text(
+                text = label,
+                style = MaterialTheme.typography.bodyLarge,
+                color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
+            )
+        }
+    }
 }

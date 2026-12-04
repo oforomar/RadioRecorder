@@ -5,6 +5,8 @@ import android.os.Build
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.animateContentSize
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -23,10 +25,12 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Warning
@@ -37,35 +41,46 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CenterAlignedTopAppBar
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.oforomar.radiorecorder.data.ProgramActions
 import com.oforomar.radiorecorder.data.Repo
@@ -84,6 +99,39 @@ import kotlinx.coroutines.withContext
 import java.time.Instant
 import java.time.ZoneId
 
+/**
+ * Orders programs for calm, temporal scanning:
+ * 1. Currently recording live (pinned to top so Stop is always reachable without scrolling)
+ * 2. Enabled programs sorted by soonest next recording
+ * 3. Enabled awaiting-schedule / unscheduled programs
+ * 4. Paused/disabled programs (visually recessed at the bottom)
+ */
+internal fun sortProgramsForHome(
+    programs: List<Program>,
+    activeIds: Set<Long>,
+    nextStartById: Map<Long, Long>,
+): List<Program> = programs.sortedWith(
+    compareBy<Program>(
+        { p ->
+            when {
+                p.id in activeIds -> 0
+                p.enabled && nextStartById.containsKey(p.id) -> 1
+                p.enabled -> 2
+                else -> 3
+            }
+        },
+        { p -> nextStartById[p.id] ?: Long.MAX_VALUE },
+        { p -> p.hour * 60 + p.minute },
+        { p -> p.id },
+    ),
+)
+
+internal fun recordingProgress(active: RecorderState.Active, nowMs: Long): Float? {
+    val total = active.endAt - active.startedAt
+    if (active.startedAt <= 0L || total <= 0L) return null
+    return ((nowMs - active.startedAt).toFloat() / total.toFloat()).coerceIn(0f, 1f)
+}
+
 @Composable
 fun HomeScreen(
     resumeTick: Int,
@@ -101,11 +149,13 @@ fun HomeScreen(
     val active by RecorderState.active.collectAsState()
     val testResult by RecorderState.test.collectAsState()
 
-    // Refreshes "next recording" texts as time passes.
-    val now by produceState(System.currentTimeMillis()) {
+    val hasLiveProgram = active.keys.any { it != TEST_ID }
+    // Refresh "next recording" labels every 20s, and every 2s while a recording is live for smooth progress.
+    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(hasLiveProgram) {
         while (true) {
-            delay(20_000)
-            value = System.currentTimeMillis()
+            delay(if (hasLiveProgram) 2_000L else 20_000L)
+            now = System.currentTimeMillis()
         }
     }
 
@@ -128,12 +178,14 @@ fun HomeScreen(
         recordings.asSequence().filter { it.uri.isNotEmpty() }.groupingBy { it.programId }.eachCount()
     }
     val deviceZone = ZoneId.systemDefault()
-    val (nextLabels, displayTimes) = remember(programs, now, deviceZone) {
+    val (nextLabels, displayTimes, nextStarts) = remember(programs, now, deviceZone) {
         val localToday = Instant.ofEpochMilli(now).atZone(deviceZone).toLocalDate()
         val labels = HashMap<Long, String>(programs.size)
         val times = HashMap<Long, ProgramActions.DisplayTime>(programs.size)
+        val starts = HashMap<Long, Long>(programs.size)
         for (p in programs) {
             val occ = if (p.enabled) Scheduler.nextOccurrence(p, now, catchUp = false) else null
+            if (occ != null) starts[p.id] = occ.startAt
             val programToday = Instant.ofEpochMilli(now).atZone(Scheduler.zoneFor(p, deviceZone)).toLocalDate()
             labels[p.id] = ProgramActions.formatNextRecordingLabel(
                 program = p,
@@ -149,18 +201,23 @@ fun HomeScreen(
                 referenceDate = occ?.airDate,
             )
         }
-        labels to times
+        Triple(labels, times, starts)
+    }
+
+    val orderedPrograms = remember(programs, active, nextStarts) {
+        sortProgramsForHome(programs, active.keys, nextStarts)
     }
 
     var timeEditFor by remember { mutableStateOf<Program?>(null) }
     var deleteFor by remember { mutableStateOf<Program?>(null) }
 
     HomeContent(
-        programs = programs,
+        programs = orderedPrograms,
         recordingCounts = recordingCounts,
         nextLabels = nextLabels,
         displayTimes = displayTimes,
         active = active,
+        nowMs = now,
         issues = issues,
         folderProblems = folderProblems,
         testRunning = active.containsKey(TEST_ID),
@@ -233,6 +290,7 @@ internal fun HomeContent(
     nextLabels: Map<Long, String>,
     displayTimes: Map<Long, ProgramActions.DisplayTime>,
     active: Map<Long, RecorderState.Active>,
+    nowMs: Long,
     issues: List<Health.Issue>,
     folderProblems: Set<Long>,
     testRunning: Boolean,
@@ -250,41 +308,73 @@ internal fun HomeContent(
     onTest: () -> Unit,
 ) {
     Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             CenterAlignedTopAppBar(
-                title = { Text("مسجّل إذاعة القرآن", fontWeight = FontWeight.Bold) },
+                colors = TopAppBarDefaults.centerAlignedTopAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.background,
+                ),
+                title = {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(
+                            text = "مسجّل إذاعة القرآن",
+                            style = MaterialTheme.typography.titleLarge.copy(fontFamily = DisplayFontFamily),
+                            color = MaterialTheme.colorScheme.onBackground,
+                        )
+                        Text(
+                            text = "${Ar.digits("98.2")} FM · القاهرة",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                },
                 actions = {
-                    IconButton(onClick = onSettings) { Icon(Icons.Default.Settings, contentDescription = "الإعدادات") }
+                    IconButton(onClick = onSettings, modifier = Modifier.size(48.dp)) {
+                        Icon(Icons.Default.Settings, contentDescription = "الإعدادات")
+                    }
                 },
             )
         },
         floatingActionButton = {
-            ExtendedFloatingActionButton(
-                onClick = onAdd,
-                icon = { Icon(Icons.Default.Add, contentDescription = null) },
-                text = { Text("إضافة برنامج", style = MaterialTheme.typography.labelLarge) },
-                modifier = Modifier.heightIn(min = 64.dp),
-            )
+            if (programs.isNotEmpty()) {
+                ExtendedFloatingActionButton(
+                    onClick = onAdd,
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                    shape = RoundedCornerShape(16.dp),
+                    icon = { Icon(Icons.Default.Add, contentDescription = null) },
+                    text = { Text("إضافة برنامج", style = MaterialTheme.typography.labelLarge) },
+                    modifier = Modifier.heightIn(min = 58.dp),
+                )
+            }
         },
         snackbarHost = { SnackbarHost(snackbar) },
     ) { padding ->
         LazyColumn(
             modifier = Modifier.fillMaxSize().padding(padding),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 120.dp),
+            contentPadding = PaddingValues(
+                start = 16.dp,
+                end = 16.dp,
+                top = 8.dp,
+                bottom = if (programs.isNotEmpty()) 112.dp else 32.dp,
+            ),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             if (issues.isNotEmpty()) {
-                item {
+                item(key = "health_banner") {
                     HealthCard(
                         issues = issues,
                         onFix = onFixIssue,
                         onAutostartDone = onAutostartDone,
+                        modifier = Modifier.animateItem(),
                     )
                 }
             }
 
             if (programs.isEmpty()) {
-                item { EmptyState() }
+                item(key = "empty_state") {
+                    EmptyState(onAdd = onAdd)
+                }
             }
 
             items(programs, key = { it.id }) { p ->
@@ -293,6 +383,7 @@ internal fun HomeContent(
                     nextLabel = nextLabels[p.id].orEmpty(),
                     displayTime = displayTimes[p.id] ?: ProgramActions.formatProgramDisplayTime(p),
                     active = active[p.id],
+                    nowMs = nowMs,
                     folderProblem = p.id in folderProblems,
                     recordingCount = recordingCounts[p.id] ?: 0,
                     onTimeClick = { onTimeClick(p) },
@@ -301,10 +392,11 @@ internal fun HomeContent(
                     onRecordings = { onRecordings(p.id) },
                     onEdit = { onEdit(p.id) },
                     onDelete = { onDelete(p) },
+                    modifier = Modifier.animateItem(),
                 )
             }
 
-            item {
+            item(key = "test_row") {
                 TestRow(
                     running = testRunning,
                     onTest = onTest,
@@ -320,6 +412,7 @@ private fun ProgramCard(
     nextLabel: String,
     displayTime: ProgramActions.DisplayTime,
     active: RecorderState.Active?,
+    nowMs: Long,
     folderProblem: Boolean,
     recordingCount: Int,
     onTimeClick: () -> Unit,
@@ -328,148 +421,341 @@ private fun ProgramCard(
     onRecordings: () -> Unit,
     onEdit: () -> Unit,
     onDelete: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
-    val dim = !p.enabled
+    val radioColors = LocalRadioColors.current
+    val haptics = LocalHapticFeedback.current
+    val dim = !p.enabled && active == null
+    var menuOpen by remember { mutableStateOf(false) }
+
+    val containerColor = when {
+        active != null -> radioColors.liveSurface
+        dim -> MaterialTheme.colorScheme.surfaceContainer
+        else -> MaterialTheme.colorScheme.surfaceContainerHigh
+    }
+    val borderColor = when {
+        active != null -> radioColors.liveBorder
+        else -> MaterialTheme.colorScheme.outlineVariant
+    }
+
     Card(
-        colors = CardDefaults.cardColors(
-            containerColor = if (active != null) MaterialTheme.colorScheme.errorContainer
-            else MaterialTheme.colorScheme.surfaceContainerHigh,
-        ),
-        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+        modifier = modifier.fillMaxWidth().animateContentSize(),
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = containerColor),
+        border = BorderStroke(if (active != null) 1.5.dp else 1.dp, borderColor),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
     ) {
-        Column(Modifier.padding(horizontal = 18.dp, vertical = 14.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    p.name,
-                    style = MaterialTheme.typography.titleLarge,
-                    modifier = Modifier.weight(1f),
-                    color = if (dim) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
-                )
-                Switch(checked = p.enabled, onCheckedChange = onToggle)
+        Column(Modifier.padding(horizontal = 18.dp, vertical = 16.dp)) {
+            // Live broadcast banner when actively recording.
+            if (active != null) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
+                ) {
+                    StatusPill(
+                        text = if (active.connected) "على الهواء" else "جارٍ الاتصال…",
+                        containerColor = radioColors.liveRed,
+                        contentColor = radioColors.onLiveRed,
+                        leadingContent = { LivePulseDot(color = radioColors.onLiveRed, size = 8.dp) },
+                    )
+                    Text(
+                        text = if (active.connected) "حتى ${Ar.time(active.endAt)} · ${Ar.size(active.bytes)}"
+                        else "ينتظر بدء البث…",
+                        style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
+                        fontWeight = FontWeight.Medium,
+                        color = radioColors.onLiveSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                val progress = recordingProgress(active, nowMs)
+                if (active.connected && progress != null) {
+                    LinearProgressIndicator(
+                        progress = { progress },
+                        color = radioColors.liveRed,
+                        trackColor = radioColors.liveTrack,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(5.dp)
+                            .clip(RoundedCornerShape(999.dp)),
+                    )
+                } else {
+                    LinearProgressIndicator(
+                        color = radioColors.liveRed,
+                        trackColor = radioColors.liveTrack,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(5.dp)
+                            .clip(RoundedCornerShape(999.dp)),
+                    )
+                }
+                Spacer(Modifier.height(14.dp))
             }
 
-            // The season-change flow: tap the time, pick the new one, done.
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier
-                    .padding(top = 4.dp)
-                    .clickable(onClickLabel = "تغيير الموعد", onClick = onTimeClick)
-                    .padding(vertical = 4.dp),
-            ) {
+            // Header: program name + toggle switch.
+            Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    displayTime.primary,
-                    style = if (p.awaitingSchedule) MaterialTheme.typography.headlineSmall else MaterialTheme.typography.displaySmall,
-                    color = if (dim) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.primary,
+                    text = p.name,
+                    style = MaterialTheme.typography.titleLarge,
+                    modifier = Modifier.weight(1f).padding(end = 8.dp),
+                    color = when {
+                        active != null -> radioColors.onLiveSurface
+                        dim -> MaterialTheme.colorScheme.onSurfaceVariant
+                        else -> MaterialTheme.colorScheme.onSurface
+                    },
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
                 )
-                Spacer(Modifier.width(10.dp))
-                Icon(
-                    Icons.Default.Edit,
-                    contentDescription = "تغيير الموعد",
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(22.dp),
-                )
-            }
-            if (displayTime.secondary != null) {
-                Text(
-                    displayTime.secondary,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            Text(
-                ProgramActions.formatProgramSubtitle(p),
-                style = MaterialTheme.typography.bodyLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            if (folderProblem) {
-                Text(
-                    "مجلد الحفظ المختار لم يعد متاحاً — ستُحفظ في المجلد الافتراضي. اضغط ✎ لاختيار مجلد.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.error,
-                    modifier = Modifier.padding(top = 6.dp),
+                Switch(
+                    checked = p.enabled,
+                    onCheckedChange = { enabled ->
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onToggle(enabled)
+                    },
+                    modifier = Modifier.semantics {
+                        contentDescription = if (p.enabled) "إيقاف تسجيل ${p.name}" else "تفعيل تسجيل ${p.name}"
+                    },
                 )
             }
 
             Spacer(Modifier.height(10.dp))
-            if (active != null) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.size(14.dp).background(RecordRed, CircleShape))
-                    Spacer(Modifier.width(8.dp))
+
+            // Tactile time chip: single clear entry point for quick schedule adjustment (no duplicate pencil).
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = when {
+                    active != null -> radioColors.liveTrack.copy(alpha = 0.45f)
+                    dim -> MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.6f)
+                    else -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+                },
+                modifier = Modifier
+                    .clip(RoundedCornerShape(12.dp))
+                    .clickable(onClickLabel = "تغيير موعد ${p.name}", onClick = onTimeClick),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                ) {
                     Text(
-                        if (active.connected) "جارٍ التسجيل حتى ${Ar.time(active.endAt)} · ${Ar.size(active.bytes)}"
-                        else "جارٍ الاتصال بالإذاعة…",
-                        style = MaterialTheme.typography.bodyLarge,
-                        fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.weight(1f),
+                        text = displayTime.primary,
+                        style = if (p.awaitingSchedule) MaterialTheme.typography.titleLarge else MaterialTheme.typography.displaySmall,
+                        color = when {
+                            active != null -> radioColors.onLiveSurface
+                            dim -> MaterialTheme.colorScheme.onSurfaceVariant
+                            else -> MaterialTheme.colorScheme.primary
+                        },
+                    )
+                    Spacer(Modifier.width(10.dp))
+                    Icon(
+                        ClockIcon,
+                        contentDescription = null,
+                        tint = when {
+                            active != null -> radioColors.onLiveSurface.copy(alpha = 0.75f)
+                            dim -> MaterialTheme.colorScheme.onSurfaceVariant
+                            else -> MaterialTheme.colorScheme.primary.copy(alpha = 0.75f)
+                        },
+                        modifier = Modifier.size(18.dp),
                     )
                 }
-                Spacer(Modifier.height(8.dp))
+            }
+
+            if (displayTime.secondary != null) {
+                Text(
+                    text = displayTime.secondary,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (active != null) radioColors.onLiveSurface.copy(alpha = 0.85f)
+                    else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 6.dp),
+                )
+            }
+
+            Text(
+                text = ProgramActions.formatProgramSubtitle(p),
+                style = MaterialTheme.typography.bodyMedium,
+                color = if (active != null) radioColors.onLiveSurface.copy(alpha = 0.85f)
+                else MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(top = 8.dp),
+            )
+
+            if (folderProblem) {
+                Surface(
+                    color = MaterialTheme.colorScheme.errorContainer,
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
+                ) {
+                    Text(
+                        text = "مجلد الحفظ المختار لم يعد متاحاً — سيُحفظ في المجلد الافتراضي. اختر «تعديل» من القائمة لتغييره.",
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.onErrorContainer,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(12.dp))
+
+            if (active != null) {
                 Button(
                     onClick = onStop,
-                    colors = ButtonDefaults.buttonColors(containerColor = RecordRed),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = radioColors.liveRed,
+                        contentColor = radioColors.onLiveRed,
+                    ),
+                    shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
                 ) {
                     Icon(StopIcon, contentDescription = null)
                     Spacer(Modifier.width(8.dp))
-                    Text("إيقاف التسجيل")
+                    Text("إيقاف التسجيل", style = MaterialTheme.typography.labelLarge)
                 }
+                Spacer(Modifier.height(10.dp))
             } else {
                 Text(
-                    nextLabel,
-                    style = MaterialTheme.typography.bodyLarge,
+                    text = nextLabel,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = if (dim) FontWeight.Normal else FontWeight.Medium,
                     color = if (dim) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
                 )
+                Spacer(Modifier.height(12.dp))
             }
 
-            Spacer(Modifier.height(8.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            // Clean action bar: single primary tonal CTA + overflow menu (Edit / Delete).
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
                 FilledTonalButton(
                     onClick = onRecordings,
-                    modifier = Modifier.weight(1f).heightIn(min = 52.dp),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.weight(1f).heightIn(min = 50.dp),
                 ) {
                     Icon(Icons.Default.PlayArrow, contentDescription = null)
                     Spacer(Modifier.width(6.dp))
-                    Text("التسجيلات (${Ar.num(recordingCount)})")
+                    Text("التسجيلات (${Ar.num(recordingCount)})", style = MaterialTheme.typography.labelLarge)
                 }
-                IconButton(onClick = onEdit, modifier = Modifier.size(52.dp)) {
-                    Icon(Icons.Default.Edit, contentDescription = "تعديل")
-                }
-                IconButton(onClick = onDelete, modifier = Modifier.size(52.dp)) {
-                    Icon(Icons.Default.Delete, contentDescription = "حذف")
+                Box {
+                    IconButton(
+                        onClick = { menuOpen = true },
+                        modifier = Modifier.size(50.dp),
+                    ) {
+                        Icon(Icons.Default.MoreVert, contentDescription = "خيارات ${p.name}")
+                    }
+                    DropdownMenu(
+                        expanded = menuOpen,
+                        onDismissRequest = { menuOpen = false },
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text("تعديل البرنامج", style = MaterialTheme.typography.bodyLarge) },
+                            leadingIcon = { Icon(Icons.Default.Edit, contentDescription = null) },
+                            onClick = {
+                                menuOpen = false
+                                onEdit()
+                            },
+                        )
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    "حذف البرنامج",
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    color = MaterialTheme.colorScheme.error,
+                                )
+                            },
+                            leadingIcon = {
+                                Icon(
+                                    Icons.Default.Delete,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.error,
+                                )
+                            },
+                            onClick = {
+                                menuOpen = false
+                                onDelete()
+                            },
+                        )
+                    }
                 }
             }
         }
     }
 }
 
+/** Guided single-step health card so first-run setup feels calm instead of a wall of warnings. */
 @Composable
 private fun HealthCard(
     issues: List<Health.Issue>,
     onFix: (Health.Issue) -> Unit,
     onAutostartDone: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
-    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer)) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Default.Warning, contentDescription = null)
-                Spacer(Modifier.width(8.dp))
-                Text("لكي يعمل التسجيل في موعده", style = MaterialTheme.typography.titleMedium)
+    val current = issues.first()
+    Card(
+        modifier = modifier.fillMaxWidth().animateContentSize(),
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.35f)),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+    ) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Icon(
+                        Icons.Default.Warning,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.secondary,
+                        modifier = Modifier.size(20.dp),
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = "لكي يعمل التسجيل في موعده",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                    )
+                }
+                StatusPill(
+                    text = if (issues.size == 1) "خطوة أخيرة" else "متبقي ${Ar.num(issues.size)}",
+                    containerColor = MaterialTheme.colorScheme.secondary.copy(alpha = 0.18f),
+                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                )
             }
-            issues.forEach { issue ->
-                Column {
-                    Text(issue.title, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold)
-                    Text(issue.why, style = MaterialTheme.typography.bodyMedium)
-                    Spacer(Modifier.height(6.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(onClick = { onFix(issue) }, modifier = Modifier.heightIn(min = 48.dp)) {
-                            Text(if (issue == Health.Issue.AUTOSTART) "فتح الإعداد" else "إصلاح")
-                        }
-                        if (issue == Health.Issue.AUTOSTART) {
-                            OutlinedButton(onClick = onAutostartDone, modifier = Modifier.heightIn(min = 48.dp)) {
-                                Text("تم")
-                            }
-                        }
+
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    text = current.title,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                )
+                Text(
+                    text = current.why,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.85f),
+                )
+            }
+
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Button(
+                    onClick = { onFix(current) },
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.heightIn(min = 48.dp),
+                ) {
+                    Text(if (current == Health.Issue.AUTOSTART) "فتح الإعداد" else "إصلاح")
+                }
+                if (current == Health.Issue.AUTOSTART) {
+                    OutlinedButton(
+                        onClick = onAutostartDone,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.heightIn(min = 48.dp),
+                    ) {
+                        Text("تم")
                     }
                 }
             }
@@ -478,35 +764,99 @@ private fun HealthCard(
 }
 
 @Composable
-private fun EmptyState() {
-    Column(
-        Modifier.fillMaxWidth().padding(vertical = 48.dp, horizontal = 12.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
+private fun EmptyState(onAdd: () -> Unit) {
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        shape = RoundedCornerShape(20.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
     ) {
-        Text("لا توجد برامج بعد", style = MaterialTheme.typography.headlineSmall, textAlign = TextAlign.Center)
-        Spacer(Modifier.height(12.dp))
-        Text(
-            "اضغط «إضافة برنامج»، واكتب اسمه، واختر موعده.\nسيُسجَّل تلقائياً كل يوم ويُحفظ باسمه في مجلد الموسيقى.",
-            style = MaterialTheme.typography.bodyLarge,
-            textAlign = TextAlign.Center,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+        Column(
+            Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 32.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .size(72.dp)
+                    .background(MaterialTheme.colorScheme.primaryContainer, CircleShape),
+            ) {
+                Icon(
+                    RadioIcon,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(36.dp),
+                )
+            }
+            Spacer(Modifier.height(18.dp))
+            Text(
+                text = "سجّل برامجك المفضلة تلقائياً",
+                style = MaterialTheme.typography.headlineSmall.copy(fontFamily = DisplayFontFamily),
+                textAlign = TextAlign.Center,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            Spacer(Modifier.height(10.dp))
+            Text(
+                text = "اختر برامجك مباشرة من جدول إذاعة القرآن الكريم من القاهرة، وستُحفظ حلقاتها تلقائياً كل يوم في مجلد الموسيقى.",
+                style = MaterialTheme.typography.bodyLarge,
+                textAlign = TextAlign.Center,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(Modifier.height(22.dp))
+            Button(
+                onClick = onAdd,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
+            ) {
+                Icon(Icons.Default.Add, contentDescription = null)
+                Spacer(Modifier.width(8.dp))
+                Text("تصفّح جدول الإذاعة", style = MaterialTheme.typography.labelLarge)
+            }
+        }
     }
 }
 
 @Composable
 private fun TestRow(running: Boolean, onTest: () -> Unit) {
-    OutlinedButton(
+    Surface(
         onClick = onTest,
         enabled = !running,
-        modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(top = 8.dp),
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(top = 4.dp),
     ) {
-        if (running) {
-            CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
-            Spacer(Modifier.width(10.dp))
-            Text("جارٍ الاختبار… (١٥ ثانية)")
-        } else {
-            Text("جرّب التسجيل الآن (١٥ ثانية)")
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+        ) {
+            if (running) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(20.dp),
+                    strokeWidth = 2.dp,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+                Spacer(Modifier.width(10.dp))
+                Text(
+                    text = "جارٍ تجربة البث… (${Ar.num(15)} ثانية)",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+            } else {
+                Icon(
+                    RadioIcon,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(20.dp),
+                )
+                Spacer(Modifier.width(10.dp))
+                Text(
+                    text = "جرّب التسجيل الآن (${Ar.num(15)} ثانية)",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+            }
         }
     }
 }
@@ -521,13 +871,14 @@ private fun TestResultDialog(r: RecorderState.TestResult, onClose: () -> Unit) {
         onDismissRequest = onClose,
         title = { Text(if (r.ok) "التسجيل يعمل ✓" else "تعذّر التسجيل") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (r.ok) {
                     Text("سُجّلت ١٥ ثانية من الإذاعة وحُفظت في:\nالموسيقى ← إذاعة القرآن ← تجربة")
                     Button(
                         onClick = {
                             if (!player.toggle(r.uri)) Toast.makeText(ctx, "تعذّر تشغيل الملف", Toast.LENGTH_SHORT).show()
                         },
+                        shape = RoundedCornerShape(12.dp),
                         modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
                     ) {
                         Icon(if (player.playing) PauseIcon else Icons.Default.PlayArrow, contentDescription = null)
@@ -539,6 +890,7 @@ private fun TestResultDialog(r: RecorderState.TestResult, onClose: () -> Unit) {
                     Text(
                         "تأكد من اتصال الإنترنت. إن استمرت المشكلة فقد يكون رابط البث تغيّر — يمكن تعديله من الإعدادات.",
                         style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
             }

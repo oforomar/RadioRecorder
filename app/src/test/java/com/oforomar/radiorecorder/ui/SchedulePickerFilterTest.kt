@@ -5,6 +5,8 @@ import com.oforomar.radiorecorder.model.SlotAiring
 import com.oforomar.radiorecorder.model.WeeklyProgramSlot
 import com.oforomar.radiorecorder.model.bit
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.DayOfWeek
 
@@ -82,5 +84,41 @@ class SchedulePickerFilterTest {
 
         val fourTimes = weeklySlot.copy(distinctTimes = listOf(8 to 0, 12 to 30, 17 to 15, 21 to 0))
         assertEquals("٥:١٥ م (مواعيد متعددة) • ٣٠ دقيقة", formatSlotTimeAndDuration(fourTimes))
+    }
+
+    @Test
+    fun groupSlotsByPeriodPartitionsBroadcastDayCleanly() {
+        val fajrSlot = dailySlot.copy(scheduleId = "fajr", hour = 5, minute = 0)
+        val nightSlot = dailySlot.copy(scheduleId = "night", hour = 23, minute = 30)
+        val grouped = groupSlotsByPeriod(listOf(nightSlot, weeklySlot, dailySlot, fajrSlot))
+
+        assertEquals(
+            listOf(
+                BroadcastPeriod.FAJR_MORNING,
+                BroadcastPeriod.NOON_ASR,
+                BroadcastPeriod.MAGHRIB_ISHA,
+                BroadcastPeriod.NIGHT,
+            ),
+            grouped.map { it.first },
+        )
+        assertEquals(listOf(fajrSlot), grouped[0].second)
+        assertEquals(listOf(dailySlot), grouped[1].second)
+        assertEquals(listOf(weeklySlot), grouped[2].second)
+        assertEquals(listOf(nightSlot), grouped[3].second)
+    }
+
+    @Test
+    fun isSlotOnAirNowHandlesRegularAndOvernightPrograms() {
+        // dailySlot is 15:05 for 48 min -> 905..952
+        assertTrue(isSlotOnAirNow(dailySlot, nowMinutesCairo = 15 * 60 + 10, hasTodayFeed = true))
+        assertFalse(isSlotOnAirNow(dailySlot, nowMinutesCairo = 15 * 60 + 53, hasTodayFeed = true))
+        assertFalse(isSlotOnAirNow(dailySlot, nowMinutesCairo = 15 * 60 + 10, hasTodayFeed = false))
+        assertFalse(isSlotOnAirNow(weeklySlot, nowMinutesCairo = 17 * 60 + 20, hasTodayFeed = true))
+
+        // Overnight slot: 23:45 for 30 min -> 23:45..00:15
+        val overnight = dailySlot.copy(hour = 23, minute = 45, durationMin = 30, airsToday = true)
+        assertTrue(isSlotOnAirNow(overnight, nowMinutesCairo = 23 * 60 + 50, hasTodayFeed = true))
+        assertTrue(isSlotOnAirNow(overnight, nowMinutesCairo = 10, hasTodayFeed = true))
+        assertFalse(isSlotOnAirNow(overnight, nowMinutesCairo = 15, hasTodayFeed = true))
     }
 }
