@@ -19,9 +19,10 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.lifecycleScope
+import com.oforomar.radiorecorder.data.Repo
 import com.oforomar.radiorecorder.data.ScheduleSync
 import com.oforomar.radiorecorder.record.Notifier
-import com.oforomar.radiorecorder.schedule.Scheduler
+import com.oforomar.radiorecorder.sync.SyncScheduler
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 
@@ -97,9 +98,10 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         resumeTick.intValue++
-        // Cheap and safe: re-arm every alarm, and pick up anything that should be on air now.
-        Scheduler.rescheduleAll(this, catchUp = true)
-        lifecycleScope.launch(Dispatchers.IO) { ScheduleSync.refreshIfStale(applicationContext) }
+        SyncScheduler.schedulePeriodic(this)
+        if (Repo.apiToken.isNotBlank()) {
+            lifecycleScope.launch(Dispatchers.IO) { ScheduleSync.refreshIfStale(applicationContext) }
+        }
     }
 
     private fun readIntent(intent: Intent?) {

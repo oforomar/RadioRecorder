@@ -1,0 +1,17 @@
+[Unit]
+Description=Quran Radio Recorder Server
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=radiorecorder
+Group=radiorecorder
+EnvironmentFile=/etc/radiorecorder.env
+ExecStart=/usr/local/bin/radiorecorder-server
+Restart=always
+RestartSec=3
+LimitNOFILE=8192
+
+[Install]
+WantedBy=multi-user.target

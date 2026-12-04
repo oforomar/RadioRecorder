@@ -100,6 +100,7 @@ class ModelsTest {
             status = RecStatus.PARTIAL,
             error = "انقطع الاتصال بالإذاعة.",
             note = "المجلد المختار غير متاح",
+            remoteId = "2026-11-30_prog_5f537da153_1505",
         )
         assertEquals(original, Recording.fromJson(original.toJson()))
 
@@ -108,10 +109,12 @@ class ModelsTest {
         val first = Recording.fromJson(arr.getJSONObject(0))
         assertEquals(RecStatus.OK, first.status)
         assertEquals("", first.note)
+        assertEquals("", first.remoteId)
 
         val second = Recording.fromJson(arr.getJSONObject(1))
         assertEquals(RecStatus.OK, second.status)
         assertEquals("", second.uri)
         assertEquals(0L, second.bytes)
+        assertEquals("", second.remoteId)
     }
 }

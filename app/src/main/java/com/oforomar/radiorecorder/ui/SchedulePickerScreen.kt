@@ -5,6 +5,7 @@ import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,6 +20,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Check
@@ -30,6 +32,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -55,9 +58,11 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.unit.dp
+import com.oforomar.radiorecorder.data.EpisodeSync
 import com.oforomar.radiorecorder.data.ProgramActions
 import com.oforomar.radiorecorder.data.Repo
 import com.oforomar.radiorecorder.data.ScheduleSync
+import com.oforomar.radiorecorder.data.ServerClient
 import com.oforomar.radiorecorder.model.Program
 import com.oforomar.radiorecorder.model.ScheduleFeed
 import com.oforomar.radiorecorder.model.ScheduleItem
@@ -74,20 +79,25 @@ fun SchedulePickerScreen(
 ) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
-    val feed by ScheduleSync.feed.collectAsState()
+    val cachedFeed by ScheduleSync.feed.collectAsState()
     val savedPrograms by Repo.programs.collectAsState()
+
+    var selectedDate by rememberSaveable { mutableStateOf("") }
+    var activeFeed by remember { mutableStateOf<ScheduleFeed?>(null) }
+    val displayFeed = activeFeed ?: cachedFeed
 
     var query by rememberSaveable { mutableStateOf("") }
     var loading by remember { mutableStateOf(false) }
+    var downloadingNow by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
 
     var pendingItemKey by rememberSaveable { mutableStateOf<String?>(null) }
     var pendingFolderUri by rememberSaveable { mutableStateOf("") }
     var pendingFolderOk by remember { mutableStateOf(true) }
 
-    val pendingItem = remember(feed, pendingItemKey) {
+    val pendingItem = remember(displayFeed, pendingItemKey) {
         pendingItemKey?.let { key ->
-            feed?.programs?.firstOrNull { "${it.id}_${it.startMinutes}" == key }
+            displayFeed?.programs?.firstOrNull { "${it.id}_${it.startMinutes}" == key }
         }
     }
     val pendingExisting = remember(savedPrograms, pendingItem) {
@@ -113,25 +123,31 @@ fun SchedulePickerScreen(
         }
     }
 
-    fun triggerRefresh() {
+    fun loadDate(date: String?) {
         scope.launch {
             loading = true
             error = null
-            val res = ScheduleSync.refresh(ctx)
+            val res = ScheduleSync.refresh(ctx, date = date?.takeIf { it.isNotBlank() })
             loading = false
-            if (res.isFailure) {
-                error = "تعذّر تحديث الجدول — تحقق من الاتصال بالإنترنت"
-            }
+            res.fold(
+                onSuccess = { loaded ->
+                    activeFeed = loaded
+                    if (selectedDate.isBlank()) selectedDate = loaded.date
+                },
+                onFailure = { e ->
+                    error = ServerClient.describeError(e)
+                },
+            )
         }
     }
 
     LaunchedEffect(Unit) {
         withContext(Dispatchers.IO) { ScheduleSync.loadCached(ctx) }
-        triggerRefresh()
+        loadDate(selectedDate.takeIf { it.isNotBlank() })
     }
 
-    val filtered = remember(feed, query) {
-        val list = feed?.programs.orEmpty()
+    val filtered = remember(displayFeed, query) {
+        val list = displayFeed?.programs.orEmpty()
         val q = query.trim()
         if (q.isEmpty()) list else list.filter { it.title.contains(q, ignoreCase = true) }
     }
@@ -143,14 +159,19 @@ fun SchedulePickerScreen(
     }
 
     SchedulePickerContent(
-        feed = feed,
+        feed = displayFeed,
+        selectedDate = selectedDate.ifBlank { displayFeed?.date.orEmpty() },
         filtered = filtered,
         addedKeys = addedKeys,
         query = query,
         loading = loading,
         error = error,
         onQueryChange = { query = it },
-        onRefresh = { triggerRefresh() },
+        onSelectDate = { d ->
+            selectedDate = d
+            loadDate(d)
+        },
+        onRefresh = { loadDate(selectedDate.takeIf { it.isNotBlank() }) },
         onSelectItem = { item ->
             val existing = ScheduleSync.findMatchingProgram(savedPrograms, item)
             pendingItemKey = "${item.id}_${item.startMinutes}"
@@ -164,8 +185,10 @@ fun SchedulePickerScreen(
         val existing: Program? = pendingExisting
         AlertDialog(
             onDismissRequest = {
-                pendingItemKey = null
-                Folders.releaseUnusedAsync(ctx)
+                if (!downloadingNow) {
+                    pendingItemKey = null
+                    Folders.releaseUnusedAsync(ctx)
+                }
             },
             title = { Text(item.title) },
             text = {
@@ -175,6 +198,41 @@ fun SchedulePickerScreen(
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                    if (item.available && item.episodeId.isNotEmpty()) {
+                        OutlinedButton(
+                            enabled = !downloadingNow,
+                            onClick = {
+                                scope.launch {
+                                    downloadingNow = true
+                                    val res = EpisodeSync.downloadScheduleItem(
+                                        ctx = ctx,
+                                        item = item,
+                                        programId = existing?.id ?: 0L,
+                                        folderUri = pendingFolderUri,
+                                    )
+                                    downloadingNow = false
+                                    res.fold(
+                                        onSuccess = {
+                                            Toast.makeText(ctx, "تم تحميل الحلقة وحفظها ✓", Toast.LENGTH_LONG).show()
+                                            pendingItemKey = null
+                                        },
+                                        onFailure = { e ->
+                                            Toast.makeText(ctx, ServerClient.describeError(e), Toast.LENGTH_LONG).show()
+                                        },
+                                    )
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
+                        ) {
+                            if (downloadingNow) {
+                                CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                                Spacer(Modifier.size(8.dp))
+                                Text("جارٍ التحميل…")
+                            } else {
+                                Text("تحميل هذه الحلقة الآن (${Ar.size(item.bytes)})")
+                            }
+                        }
+                    }
                     Text(
                         "مكان الحفظ",
                         style = MaterialTheme.typography.titleSmall,
@@ -218,6 +276,7 @@ fun SchedulePickerScreen(
             },
             confirmButton = {
                 Button(
+                    enabled = !downloadingNow,
                     onClick = {
                         val msg = ProgramActions.saveFromSchedule(ctx, item, existing, pendingFolderUri)
                         pendingItemKey = null
@@ -225,11 +284,12 @@ fun SchedulePickerScreen(
                         onDone()
                     },
                 ) {
-                    Text(if (existing == null) "إضافة" else "حفظ")
+                    Text(if (existing == null) "إضافة للتحميل التلقائي" else "حفظ")
                 }
             },
             dismissButton = {
                 TextButton(
+                    enabled = !downloadingNow,
                     onClick = {
                         pendingItemKey = null
                         Folders.releaseUnusedAsync(ctx)
@@ -246,12 +306,14 @@ fun SchedulePickerScreen(
 @Composable
 internal fun SchedulePickerContent(
     feed: ScheduleFeed?,
+    selectedDate: String,
     filtered: List<ScheduleItem>,
     addedKeys: Set<String>,
     query: String,
     loading: Boolean,
     error: String?,
     onQueryChange: (String) -> Unit,
+    onSelectDate: (String) -> Unit,
     onRefresh: () -> Unit,
     onSelectItem: (ScheduleItem) -> Unit,
     onBack: () -> Unit,
@@ -260,7 +322,7 @@ internal fun SchedulePickerContent(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("برامج اليوم") },
+                title = { Text("جدول البرامج والأرشيف") },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "رجوع")
@@ -305,6 +367,23 @@ internal fun SchedulePickerContent(
                 modifier = Modifier.fillMaxWidth(),
             )
 
+            val dates = feed?.availableDates.orEmpty()
+            if (dates.size > 1) {
+                Spacer(Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    dates.forEach { d ->
+                        FilterChip(
+                            selected = d == selectedDate,
+                            onClick = { onSelectDate(d) },
+                            label = { Text(d) },
+                        )
+                    }
+                }
+            }
+
             Spacer(Modifier.height(8.dp))
 
             Row(
@@ -313,7 +392,7 @@ internal fun SchedulePickerContent(
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 val subtitle = when {
-                    feed != null && feed.date.isNotEmpty() -> "جدول ${feed.date} (${filtered.size} برنامج)"
+                    feed != null && feed.date.isNotEmpty() -> "جدول ${feed.date} (${Ar.num(filtered.size)} برنامج)"
                     loading -> "جاري تحميل الجدول..."
                     else -> "لم يُحمَّل الجدول بعد"
                 }
@@ -388,10 +467,15 @@ internal fun SchedulePickerContent(
                                         fontWeight = FontWeight.SemiBold,
                                     )
                                     Spacer(Modifier.height(4.dp))
+                                    val meta = buildString {
+                                        append("${Ar.time(item.hour, item.minute)} • ${Ar.duration(item.durationMin)}")
+                                        if (item.available) append(" • متاح للتحميل")
+                                    }
                                     Text(
-                                        "${Ar.time(item.hour, item.minute)} • ${Ar.duration(item.durationMin)}",
+                                        meta,
                                         style = MaterialTheme.typography.bodyMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        color = if (item.available) MaterialTheme.colorScheme.primary
+                                        else MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
                                 }
                                 if (added) {

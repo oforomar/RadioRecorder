@@ -17,8 +17,9 @@ import java.util.concurrent.Executors
  * settings in SharedPreferences. A handful of programs never needs a database.
  */
 object Repo {
-    const val DEFAULT_STREAM_URL = "https://stream.radiojar.com/8s5u5tpdtwzuv"
+    const val DEFAULT_SERVER_URL = "https://radio.omarhomelab.uk"
     private const val MAX_RECORDINGS = 1000
+    private const val MAX_DISMISSED = 500
 
     private lateinit var app: Context
     private lateinit var prefs: SharedPreferences
@@ -63,7 +64,6 @@ object Repo {
     fun deleteProgram(id: Long) = synchronized(lock) {
         _programs.value = _programs.value.filterNot { it.id == id }
         writeArray("programs.json", _programs.value.map { it.toJson() })
-        prefs.edit().remove("handled_$id").apply()
     }
 
     // ---------- recordings ----------
@@ -80,58 +80,57 @@ object Repo {
         writeArray("recordings.json", _recordings.value.map { it.toJson() })
     }
 
-    // ---------- in-progress files (to recover recordings if the process is killed) ----------
+    // ---------- dismissed remote episodes (deleted by user; don't auto-re-download) ----------
 
-    fun markInProgress(r: Recording) = synchronized(lock) {
-        val arr = inProgressArray()
-        arr.put(r.toJson())
-        prefs.edit().putString("in_progress", arr.toString()).commit()
+    fun dismissedRemotes(): Set<String> = synchronized(lock) {
+        val raw = prefs.getString("dismissed_remotes", "[]") ?: "[]"
+        runCatching {
+            val arr = JSONArray(raw)
+            (0 until arr.length()).mapTo(LinkedHashSet()) { arr.getString(it) }
+        }.getOrDefault(emptySet())
     }
 
-    fun clearInProgress(uri: String) = synchronized(lock) {
-        val arr = inProgressArray()
-        val kept = JSONArray()
-        for (i in 0 until arr.length()) {
-            val o = arr.getJSONObject(i)
-            if (o.optString("uri") != uri) kept.put(o)
-        }
-        prefs.edit().putString("in_progress", kept.toString()).commit()
+    fun dismissRemote(remoteId: String) = synchronized(lock) {
+        if (remoteId.isBlank()) return
+        val list = dismissedRemotes().filterNot { it == remoteId } + remoteId
+        val trimmed = list.takeLast(MAX_DISMISSED)
+        prefs.edit().putString("dismissed_remotes", JSONArray(trimmed).toString()).apply()
     }
 
-    fun takeInProgress(): List<Recording> = synchronized(lock) {
-        val arr = inProgressArray()
-        prefs.edit().remove("in_progress").commit()
-        (0 until arr.length()).map { Recording.fromJson(arr.getJSONObject(it)) }
+    fun undismissRemote(remoteId: String) = synchronized(lock) {
+        if (remoteId.isBlank()) return
+        val kept = dismissedRemotes().filterNot { it == remoteId }
+        prefs.edit().putString("dismissed_remotes", JSONArray(kept).toString()).apply()
     }
-
-    private fun inProgressArray(): JSONArray =
-        runCatching { JSONArray(prefs.getString("in_progress", "[]")) }.getOrDefault(JSONArray())
 
     // ---------- settings ----------
 
-    var streamUrl: String
-        get() = prefs.getString("stream_url", null)?.takeIf { it.isNotBlank() } ?: DEFAULT_STREAM_URL
-        set(v) = prefs.edit().putString("stream_url", v.trim()).apply()
+    var serverUrl: String
+        get() = prefs.getString("server_url", null)?.trim()?.trimEnd('/')?.takeIf { it.isNotBlank() }
+            ?: DEFAULT_SERVER_URL
+        set(v) = prefs.edit().putString("server_url", v.trim().trimEnd('/')).apply()
 
-    /** Minutes to start before the program's time. */
+    var apiToken: String
+        get() = prefs.getString("api_token", "")?.trim().orEmpty()
+        set(v) = prefs.edit().putString("api_token", v.trim()).apply()
+
+    var wifiOnlySync: Boolean
+        get() = prefs.getBoolean("wifi_only_sync", true)
+        set(v) = prefs.edit().putBoolean("wifi_only_sync", v).apply()
+
+    var lastSyncAt: Long
+        get() = prefs.getLong("last_sync_at", 0L)
+        set(v) = prefs.edit().putLong("last_sync_at", v).apply()
+
+    /** Extra minutes included before the program's start when slicing on the server. */
     var leadMin: Int
         get() = prefs.getInt("lead_min", 1)
         set(v) = prefs.edit().putInt("lead_min", v).apply()
 
-    /** Minutes to keep recording after the program's end. */
+    /** Extra minutes included after the program's end when slicing on the server. */
     var trailMin: Int
         get() = prefs.getInt("trail_min", 2)
         set(v) = prefs.edit().putInt("trail_min", v).apply()
-
-    var autostartAcknowledged: Boolean
-        get() = prefs.getBoolean("autostart_ack", false)
-        set(v) = prefs.edit().putBoolean("autostart_ack", v).apply()
-
-    /** End time of the last occurrence already recorded (or stopped by the user) for a program. */
-    fun handledUntil(programId: Long): Long = prefs.getLong("handled_$programId", 0L)
-
-    fun setHandledUntil(programId: Long, endAt: Long) =
-        prefs.edit().putLong("handled_$programId", endAt).apply()
 
     fun newId(): Long = synchronized(lock) {
         val next = nextIdValue

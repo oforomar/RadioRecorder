@@ -7,17 +7,14 @@ import com.oforomar.radiorecorder.model.Recording
 import com.oforomar.radiorecorder.model.ScheduleItem
 import com.oforomar.radiorecorder.record.Folders
 import com.oforomar.radiorecorder.record.MediaFiles
-import com.oforomar.radiorecorder.record.RecorderService
-import com.oforomar.radiorecorder.schedule.Scheduler
+import com.oforomar.radiorecorder.sync.SyncScheduler
 import com.oforomar.radiorecorder.util.Ar
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import java.time.Instant
 import java.time.LocalDate
-import java.time.ZoneId
 
 /**
- * Coordinates multi-step mutations across Repo, Scheduler, RecorderService, and SAF Folders
+ * Coordinates multi-step mutations across Repo, SyncScheduler, and SAF Folders
  * so Compose screens stay declarative and free of duplicated side-effect chains.
  */
 object ProgramActions {
@@ -30,8 +27,11 @@ object ProgramActions {
     ): String {
         val saved = Repo.upsert(program)
         Folders.releaseUnusedAsync(ctx)
-        val occ = Scheduler.schedule(ctx, saved, catchUp = true)
-        return formatSaveAnnouncement(saved, occ, isNew = isNew, includeName = includeNameInToast)
+        SyncScheduler.schedulePeriodic(ctx)
+        if (saved.enabled && Repo.apiToken.isNotBlank()) {
+            SyncScheduler.enqueueNow(ctx)
+        }
+        return formatSaveAnnouncement(saved, isNew = isNew, includeName = includeNameInToast)
     }
 
     fun saveFromSchedule(
@@ -60,25 +60,26 @@ object ProgramActions {
 
     fun toggleEnabled(ctx: Context, program: Program, enabled: Boolean): String {
         val updated = Repo.upsert(program.copy(enabled = enabled))
-        val occ = Scheduler.schedule(ctx, updated, catchUp = true)
-        return formatToggleAnnouncement(updated, occ)
+        SyncScheduler.schedulePeriodic(ctx)
+        if (updated.enabled && Repo.apiToken.isNotBlank()) {
+            SyncScheduler.enqueueNow(ctx)
+        }
+        return formatToggleAnnouncement(updated)
     }
 
     fun updateTime(ctx: Context, program: Program, hour: Int, minute: Int): String {
         val updated = Repo.upsert(program.copy(hour = hour, minute = minute, skippedDate = ""))
-        val occ = Scheduler.schedule(ctx, updated, catchUp = true)
-        return formatToggleAnnouncement(updated, occ)
+        SyncScheduler.schedulePeriodic(ctx)
+        return formatToggleAnnouncement(updated)
     }
 
     fun deleteProgram(ctx: Context, programId: Long) {
-        RecorderService.stop(ctx, programId)
-        Scheduler.cancel(ctx, programId)
         Repo.deleteProgram(programId)
-        Scheduler.scheduleDailySync(ctx)
+        SyncScheduler.schedulePeriodic(ctx)
         Folders.releaseUnusedAsync(ctx)
     }
 
-    /** Deletes the audio file off the main thread, then removes the recording entry and unused folder permissions. */
+    /** Deletes the audio file off the main thread, removes the recording entry, and marks remoteId dismissed. */
     suspend fun deleteRecording(ctx: Context, recording: Recording): Boolean {
         val appCtx = ctx.applicationContext
         val fileDeleted = if (recording.uri.isNotEmpty()) {
@@ -86,59 +87,51 @@ object ProgramActions {
         } else {
             true
         }
+        if (recording.remoteId.isNotEmpty()) {
+            Repo.dismissRemote(recording.remoteId)
+        }
         Repo.deleteRecording(recording.id)
         Folders.releaseUnusedAsync(appCtx)
         return fileDeleted
     }
 
-    fun saveSettings(ctx: Context, streamUrl: String, leadMin: Int, trailMin: Int) {
-        Repo.streamUrl = streamUrl
+    fun saveSettings(
+        ctx: Context,
+        serverUrl: String,
+        apiToken: String,
+        wifiOnlySync: Boolean,
+        leadMin: Int,
+        trailMin: Int,
+    ) {
+        Repo.serverUrl = serverUrl
+        Repo.apiToken = apiToken
+        Repo.wifiOnlySync = wifiOnlySync
         Repo.leadMin = leadMin
         Repo.trailMin = trailMin
-        Scheduler.rescheduleAll(ctx, catchUp = false)
+        SyncScheduler.schedulePeriodic(ctx)
     }
 
     internal fun formatSaveAnnouncement(
         program: Program,
-        occ: Scheduler.Occurrence?,
         isNew: Boolean,
         includeName: Boolean,
-        nowMs: Long = System.currentTimeMillis(),
-        today: LocalDate = Instant.ofEpochMilli(nowMs).atZone(ZoneId.systemDefault()).toLocalDate(),
     ): String = when {
         !program.enabled -> "تم الحفظ"
-        occ == null -> if (isNew && includeName) "تمت الإضافة" else "تم الحفظ"
-        occ.startAt <= nowMs + 5_000 -> "البرنامج على الهواء الآن — بدأ التسجيل"
-        includeName -> "سيُسجَّل «${program.name}» ${Ar.relativeDay(occ.airDate, today)} الساعة ${Ar.time(program.hour, program.minute)}"
-        else -> "سيُسجَّل ${Ar.relativeDay(occ.airDate, today)} الساعة ${Ar.time(program.hour, program.minute)}"
+        includeName && isNew -> "تمت إضافة «${program.name}» — ستُحمَّل حلقاته تلقائياً من الخادم"
+        includeName -> "تم حفظ «${program.name}»"
+        isNew -> "تمت الإضافة — ستُحمَّل الحلقات تلقائياً من الخادم"
+        else -> "تم الحفظ"
     }
 
-    internal fun formatToggleAnnouncement(
-        program: Program,
-        occ: Scheduler.Occurrence?,
-        nowMs: Long = System.currentTimeMillis(),
-        today: LocalDate = Instant.ofEpochMilli(nowMs).atZone(ZoneId.systemDefault()).toLocalDate(),
-    ): String = when {
-        !program.enabled -> "تم إيقاف «${program.name}»"
-        occ == null -> "لا توجد أيام محددة لـ«${program.name}»"
-        occ.startAt <= nowMs + 5_000 -> "البرنامج على الهواء الآن — بدأ التسجيل"
-        program.isSkippedOn(today) && program.runsOn(today.dayOfWeek) ->
-            "لا يُذاع اليوم — سيُسجَّل «${program.name}» ${Ar.relativeDay(occ.airDate, today)} الساعة ${Ar.time(program.hour, program.minute)}"
-        else -> "سيُسجَّل «${program.name}» ${Ar.relativeDay(occ.airDate, today)} الساعة ${Ar.time(program.hour, program.minute)}"
-    }
+    internal fun formatToggleAnnouncement(program: Program): String =
+        if (program.enabled) "تم تفعيل التحميل التلقائي لـ«${program.name}»"
+        else "تم إيقاف التحميل التلقائي لـ«${program.name}»"
 
-    internal fun formatNextRecordingLabel(
-        program: Program,
-        occ: Scheduler.Occurrence?,
-        today: LocalDate,
-    ): String {
-        if (!program.enabled) return "متوقف — لن يُسجَّل"
-        if (occ == null) return "لا توجد أيام محددة"
-        val next = "التسجيل القادم: ${Ar.relativeDay(occ.airDate, today)} ${Ar.time(program.hour, program.minute)}"
-        return if (program.isSkippedOn(today) && program.runsOn(today.dayOfWeek)) {
-            "لا يُذاع اليوم · $next"
-        } else {
-            next
+    internal fun formatProgramStatusLabel(program: Program, today: LocalDate): String {
+        if (!program.enabled) return "التحميل التلقائي متوقف"
+        if (program.isSkippedOn(today) && program.runsOn(today.dayOfWeek)) {
+            return "لا يُذاع اليوم · تحميل تلقائي من الخادم"
         }
+        return "تحميل تلقائي من الخادم · ${Ar.time(program.hour, program.minute)}"
     }
 }

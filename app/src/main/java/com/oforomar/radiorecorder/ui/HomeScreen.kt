@@ -1,14 +1,7 @@
 package com.oforomar.radiorecorder.ui
 
-import android.Manifest
-import android.os.Build
-import android.widget.Toast
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -22,17 +15,16 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CenterAlignedTopAppBar
@@ -51,13 +43,10 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -67,21 +56,18 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.oforomar.radiorecorder.data.EpisodeSync
 import com.oforomar.radiorecorder.data.ProgramActions
 import com.oforomar.radiorecorder.data.Repo
+import com.oforomar.radiorecorder.data.ServerClient
 import com.oforomar.radiorecorder.model.Program
+import com.oforomar.radiorecorder.model.ServerStatus
 import com.oforomar.radiorecorder.record.Folders
-import com.oforomar.radiorecorder.record.RecorderService
-import com.oforomar.radiorecorder.record.RecorderState
-import com.oforomar.radiorecorder.record.TEST_ID
-import com.oforomar.radiorecorder.schedule.Scheduler
 import com.oforomar.radiorecorder.util.Ar
-import com.oforomar.radiorecorder.util.Health
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.time.Instant
+import java.time.LocalDate
 import java.time.ZoneId
 
 @Composable
@@ -98,23 +84,9 @@ fun HomeScreen(
 
     val programs by Repo.programs.collectAsState()
     val recordings by Repo.recordings.collectAsState()
-    val active by RecorderState.active.collectAsState()
-    val testResult by RecorderState.test.collectAsState()
+    val syncState by EpisodeSync.state.collectAsState()
 
-    // Refreshes "next recording" texts as time passes.
-    val now by produceState(System.currentTimeMillis()) {
-        while (true) {
-            delay(20_000)
-            value = System.currentTimeMillis()
-        }
-    }
-
-    var healthRefresh by remember { mutableIntStateOf(0) }
-    val issues = remember(resumeTick, healthRefresh) { Health.issues(ctx) }
-    val notifLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (!granted) Health.fix(ctx, Health.Issue.NOTIFICATIONS)
-        healthRefresh++
-    }
+    val needsToken = remember(resumeTick) { Repo.apiToken.isBlank() }
 
     // Check SAF folder availability off the main thread.
     var folderProblems by remember { mutableStateOf<Set<Long>>(emptySet()) }
@@ -127,49 +99,61 @@ fun HomeScreen(
     val recordingCounts = remember(recordings) {
         recordings.asSequence().filter { it.uri.isNotEmpty() }.groupingBy { it.programId }.eachCount()
     }
-    val nextLabels = remember(programs, now) {
-        val today = Instant.ofEpochMilli(now).atZone(ZoneId.systemDefault()).toLocalDate()
-        programs.associate { p ->
-            val occ = if (p.enabled) Scheduler.nextOccurrence(p, now, catchUp = false) else null
-            p.id to ProgramActions.formatNextRecordingLabel(p, occ, today)
-        }
+    val statusLabels = remember(programs, resumeTick) {
+        val today = LocalDate.now(ZoneId.of("Africa/Cairo"))
+        programs.associate { p -> p.id to ProgramActions.formatProgramStatusLabel(p, today) }
     }
 
     var timeEditFor by remember { mutableStateOf<Program?>(null) }
     var deleteFor by remember { mutableStateOf<Program?>(null) }
+    var checkingServer by remember { mutableStateOf(false) }
+    var serverCheckResult by remember { mutableStateOf<Result<ServerStatus>?>(null) }
 
     HomeContent(
         programs = programs,
         recordingCounts = recordingCounts,
-        nextLabels = nextLabels,
-        active = active,
-        issues = issues,
+        statusLabels = statusLabels,
+        syncState = syncState,
+        needsToken = needsToken,
         folderProblems = folderProblems,
-        testRunning = active.containsKey(TEST_ID),
+        checkingServer = checkingServer,
         snackbar = snackbar,
         onAdd = onAdd,
         onSettings = onSettings,
-        onFixIssue = { issue ->
-            if (issue == Health.Issue.NOTIFICATIONS && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        onSyncNow = {
+            if (Repo.apiToken.isBlank()) {
+                onSettings()
             } else {
-                Health.fix(ctx, issue)
+                scope.launch {
+                    val res = EpisodeSync.syncAll(ctx)
+                    val msg = res.fold(
+                        onSuccess = { n ->
+                            if (n > 0) "تم تحميل ${Ar.num(n)} حلقات جديدة ✓"
+                            else "كل الحلقات محدّثة بالفعل ✓"
+                        },
+                        onFailure = { ServerClient.describeError(it) },
+                    )
+                    snackbar.showSnackbar(msg)
+                }
             }
-        },
-        onAutostartDone = {
-            Repo.autostartAcknowledged = true
-            healthRefresh++
         },
         onTimeClick = { timeEditFor = it },
         onToggle = { program, enabled ->
             val msg = ProgramActions.toggleEnabled(ctx, program, enabled)
             scope.launch { snackbar.showSnackbar(msg) }
         },
-        onStop = { RecorderService.stop(ctx, it) },
         onRecordings = onRecordings,
         onEdit = onEdit,
         onDelete = { deleteFor = it },
-        onTest = { RecorderService.startTest(ctx) },
+        onTestServer = {
+            scope.launch {
+                checkingServer = true
+                serverCheckResult = withContext(Dispatchers.IO) {
+                    runCatching { ServerClient.fetchStatus() }
+                }
+                checkingServer = false
+            }
+        },
     )
 
     timeEditFor?.let { p ->
@@ -190,7 +174,7 @@ fun HomeScreen(
         AlertDialog(
             onDismissRequest = { deleteFor = null },
             title = { Text("حذف «${p.name}»؟") },
-            text = { Text("لن يُسجَّل هذا البرنامج بعد الآن. التسجيلات المحفوظة تبقى في مجلد الموسيقى.") },
+            text = { Text("لن تُحمَّل حلقات هذا البرنامج تلقائياً بعد الآن. التسجيلات المحفوظة تبقى على الهاتف.") },
             confirmButton = {
                 TextButton(onClick = {
                     ProgramActions.deleteProgram(ctx, p.id)
@@ -201,8 +185,31 @@ fun HomeScreen(
         )
     }
 
-    testResult?.let { r ->
-        TestResultDialog(r = r, onClose = { RecorderState.clearTest() })
+    serverCheckResult?.let { res ->
+        AlertDialog(
+            onDismissRequest = { serverCheckResult = null },
+            title = { Text(if (res.isSuccess) "الخادم يعمل ✓" else "تعذّر الاتصال بالخادم") },
+            text = {
+                res.fold(
+                    onSuccess = { st ->
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(
+                                if (st.connected) "البث المباشر: متصل ويسجّل الآن ✓"
+                                else "البث المباشر: غير متصل حالياً (${st.lastError})",
+                            )
+                            Text("أيام الأرشيف المتاحة: ${Ar.num(st.archiveDays)}")
+                            if (st.freeDiskBytes > 0) {
+                                Text("المساحة المتاحة على الخادم: ${Ar.size(st.freeDiskBytes)}")
+                            }
+                        }
+                    },
+                    onFailure = { e ->
+                        Text(ServerClient.describeError(e))
+                    },
+                )
+            },
+            confirmButton = { TextButton(onClick = { serverCheckResult = null }) { Text("حسناً") } },
+        )
     }
 }
 
@@ -211,30 +218,33 @@ fun HomeScreen(
 internal fun HomeContent(
     programs: List<Program>,
     recordingCounts: Map<Long, Int>,
-    nextLabels: Map<Long, String>,
-    active: Map<Long, RecorderState.Active>,
-    issues: List<Health.Issue>,
+    statusLabels: Map<Long, String>,
+    syncState: EpisodeSync.SyncState,
+    needsToken: Boolean,
     folderProblems: Set<Long>,
-    testRunning: Boolean,
+    checkingServer: Boolean,
     snackbar: SnackbarHostState,
     onAdd: () -> Unit,
     onSettings: () -> Unit,
-    onFixIssue: (Health.Issue) -> Unit,
-    onAutostartDone: () -> Unit,
+    onSyncNow: () -> Unit,
     onTimeClick: (Program) -> Unit,
     onToggle: (Program, Boolean) -> Unit,
-    onStop: (Long) -> Unit,
     onRecordings: (Long) -> Unit,
     onEdit: (Long) -> Unit,
     onDelete: (Program) -> Unit,
-    onTest: () -> Unit,
+    onTestServer: () -> Unit,
 ) {
     Scaffold(
         topBar = {
             CenterAlignedTopAppBar(
                 title = { Text("مسجّل إذاعة القرآن", fontWeight = FontWeight.Bold) },
                 actions = {
-                    IconButton(onClick = onSettings) { Icon(Icons.Default.Settings, contentDescription = "الإعدادات") }
+                    IconButton(onClick = onSyncNow, enabled = !syncState.syncing) {
+                        Icon(Icons.Default.Refresh, contentDescription = "مزامنة الآن")
+                    }
+                    IconButton(onClick = onSettings) {
+                        Icon(Icons.Default.Settings, contentDescription = "الإعدادات")
+                    }
                 },
             )
         },
@@ -253,13 +263,44 @@ internal fun HomeContent(
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 120.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            if (issues.isNotEmpty()) {
+            if (needsToken) {
                 item {
-                    HealthCard(
-                        issues = issues,
-                        onFix = onFixIssue,
-                        onAutostartDone = onAutostartDone,
-                    )
+                    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer)) {
+                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Default.Warning, contentDescription = null)
+                                Spacer(Modifier.width(8.dp))
+                                Text("يلزم إعداد الاتصال بالخادم", style = MaterialTheme.typography.titleMedium)
+                            }
+                            Text(
+                                "أدخل رمز الخادم (API Token) في الإعدادات لبدء تحميل حلقات برامجك تلقائياً.",
+                                style = MaterialTheme.typography.bodyMedium,
+                            )
+                            Button(onClick = onSettings, modifier = Modifier.heightIn(min = 48.dp)) {
+                                Text("فتح الإعدادات")
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (syncState.syncing) {
+                item {
+                    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)) {
+                        Row(
+                            Modifier.fillMaxWidth().padding(16.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.5.dp)
+                            Spacer(Modifier.width(12.dp))
+                            Text(
+                                if (syncState.currentTitle.isNotEmpty()) "جارٍ تحميل «${syncState.currentTitle}»…"
+                                else "جارٍ مزامنة الحلقات من الخادم…",
+                                style = MaterialTheme.typography.bodyLarge,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                        }
+                    }
                 }
             }
 
@@ -270,13 +311,11 @@ internal fun HomeContent(
             items(programs, key = { it.id }) { p ->
                 ProgramCard(
                     p = p,
-                    nextLabel = nextLabels[p.id].orEmpty(),
-                    active = active[p.id],
+                    statusLabel = statusLabels[p.id].orEmpty(),
                     folderProblem = p.id in folderProblems,
                     recordingCount = recordingCounts[p.id] ?: 0,
                     onTimeClick = { onTimeClick(p) },
                     onToggle = { enabled -> onToggle(p, enabled) },
-                    onStop = { onStop(p.id) },
                     onRecordings = { onRecordings(p.id) },
                     onEdit = { onEdit(p.id) },
                     onDelete = { onDelete(p) },
@@ -284,10 +323,19 @@ internal fun HomeContent(
             }
 
             item {
-                TestRow(
-                    running = testRunning,
-                    onTest = onTest,
-                )
+                OutlinedButton(
+                    onClick = onTestServer,
+                    enabled = !checkingServer,
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(top = 8.dp),
+                ) {
+                    if (checkingServer) {
+                        CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                        Spacer(Modifier.width(10.dp))
+                        Text("جارٍ فحص الخادم…")
+                    } else {
+                        Text("اختبار الاتصال بالخادم")
+                    }
+                }
             }
         }
     }
@@ -296,23 +344,18 @@ internal fun HomeContent(
 @Composable
 private fun ProgramCard(
     p: Program,
-    nextLabel: String,
-    active: RecorderState.Active?,
+    statusLabel: String,
     folderProblem: Boolean,
     recordingCount: Int,
     onTimeClick: () -> Unit,
     onToggle: (Boolean) -> Unit,
-    onStop: () -> Unit,
     onRecordings: () -> Unit,
     onEdit: () -> Unit,
     onDelete: () -> Unit,
 ) {
     val dim = !p.enabled
     Card(
-        colors = CardDefaults.cardColors(
-            containerColor = if (active != null) MaterialTheme.colorScheme.errorContainer
-            else MaterialTheme.colorScheme.surfaceContainerHigh,
-        ),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
         elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
     ) {
         Column(Modifier.padding(horizontal = 18.dp, vertical = 14.dp)) {
@@ -326,7 +369,6 @@ private fun ProgramCard(
                 Switch(checked = p.enabled, onCheckedChange = onToggle)
             }
 
-            // The season-change flow: tap the time, pick the new one, done.
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
@@ -363,35 +405,11 @@ private fun ProgramCard(
             }
 
             Spacer(Modifier.height(10.dp))
-            if (active != null) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.size(14.dp).background(RecordRed, CircleShape))
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        if (active.connected) "جارٍ التسجيل حتى ${Ar.time(active.endAt)} · ${Ar.size(active.bytes)}"
-                        else "جارٍ الاتصال بالإذاعة…",
-                        style = MaterialTheme.typography.bodyLarge,
-                        fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.weight(1f),
-                    )
-                }
-                Spacer(Modifier.height(8.dp))
-                Button(
-                    onClick = onStop,
-                    colors = ButtonDefaults.buttonColors(containerColor = RecordRed),
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
-                ) {
-                    Icon(StopIcon, contentDescription = null)
-                    Spacer(Modifier.width(8.dp))
-                    Text("إيقاف التسجيل")
-                }
-            } else {
-                Text(
-                    nextLabel,
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = if (dim) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
-                )
-            }
+            Text(
+                statusLabel,
+                style = MaterialTheme.typography.bodyLarge,
+                color = if (dim) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
+            )
 
             Spacer(Modifier.height(8.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -415,40 +433,6 @@ private fun ProgramCard(
 }
 
 @Composable
-private fun HealthCard(
-    issues: List<Health.Issue>,
-    onFix: (Health.Issue) -> Unit,
-    onAutostartDone: () -> Unit,
-) {
-    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer)) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Default.Warning, contentDescription = null)
-                Spacer(Modifier.width(8.dp))
-                Text("لكي يعمل التسجيل في موعده", style = MaterialTheme.typography.titleMedium)
-            }
-            issues.forEach { issue ->
-                Column {
-                    Text(issue.title, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold)
-                    Text(issue.why, style = MaterialTheme.typography.bodyMedium)
-                    Spacer(Modifier.height(6.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(onClick = { onFix(issue) }, modifier = Modifier.heightIn(min = 48.dp)) {
-                            Text(if (issue == Health.Issue.AUTOSTART) "فتح الإعداد" else "إصلاح")
-                        }
-                        if (issue == Health.Issue.AUTOSTART) {
-                            OutlinedButton(onClick = onAutostartDone, modifier = Modifier.heightIn(min = 48.dp)) {
-                                Text("تم")
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
 private fun EmptyState() {
     Column(
         Modifier.fillMaxWidth().padding(vertical = 48.dp, horizontal = 12.dp),
@@ -457,63 +441,10 @@ private fun EmptyState() {
         Text("لا توجد برامج بعد", style = MaterialTheme.typography.headlineSmall, textAlign = TextAlign.Center)
         Spacer(Modifier.height(12.dp))
         Text(
-            "اضغط «إضافة برنامج»، واكتب اسمه، واختر موعده.\nسيُسجَّل تلقائياً كل يوم ويُحفظ باسمه في مجلد الموسيقى.",
+            "اضغط «إضافة برنامج» لاختيار برامجك من جدول الإذاعة.\nالخادم يسجّل الإذاعة على مدار الساعة ويحمّل لك حلقاتك تلقائياً.",
             style = MaterialTheme.typography.bodyLarge,
             textAlign = TextAlign.Center,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
-}
-
-@Composable
-private fun TestRow(running: Boolean, onTest: () -> Unit) {
-    OutlinedButton(
-        onClick = onTest,
-        enabled = !running,
-        modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(top = 8.dp),
-    ) {
-        if (running) {
-            CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
-            Spacer(Modifier.width(10.dp))
-            Text("جارٍ الاختبار… (١٥ ثانية)")
-        } else {
-            Text("جرّب التسجيل الآن (١٥ ثانية)")
-        }
-    }
-}
-
-@Composable
-private fun TestResultDialog(r: RecorderState.TestResult, onClose: () -> Unit) {
-    val ctx = LocalContext.current
-    val player = remember { Player(ctx) }
-    DisposableEffect(Unit) { onDispose { player.release() } }
-
-    AlertDialog(
-        onDismissRequest = onClose,
-        title = { Text(if (r.ok) "التسجيل يعمل ✓" else "تعذّر التسجيل") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (r.ok) {
-                    Text("سُجّلت ١٥ ثانية من الإذاعة وحُفظت في:\nالموسيقى ← إذاعة القرآن ← تجربة")
-                    Button(
-                        onClick = {
-                            if (!player.toggle(r.uri)) Toast.makeText(ctx, "تعذّر تشغيل الملف", Toast.LENGTH_SHORT).show()
-                        },
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
-                    ) {
-                        Icon(if (player.playing) PauseIcon else Icons.Default.PlayArrow, contentDescription = null)
-                        Spacer(Modifier.width(8.dp))
-                        Text(if (player.playing) "إيقاف مؤقت" else "استمع")
-                    }
-                } else {
-                    Text(r.message)
-                    Text(
-                        "تأكد من اتصال الإنترنت. إن استمرت المشكلة فقد يكون رابط البث تغيّر — يمكن تعديله من الإعدادات.",
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
-                }
-            }
-        },
-        confirmButton = { TextButton(onClick = onClose) { Text("حسناً") } },
-    )
 }

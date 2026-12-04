@@ -17,12 +17,15 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -48,10 +51,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import com.oforomar.radiorecorder.data.EpisodeSync
 import com.oforomar.radiorecorder.data.ProgramActions
 import com.oforomar.radiorecorder.data.Repo
+import com.oforomar.radiorecorder.data.ServerClient
 import com.oforomar.radiorecorder.model.RecStatus
 import com.oforomar.radiorecorder.model.Recording
+import com.oforomar.radiorecorder.model.ServerEpisode
 import com.oforomar.radiorecorder.record.Folders
 import com.oforomar.radiorecorder.util.Ar
 import kotlinx.coroutines.Dispatchers
@@ -79,6 +85,68 @@ fun RecordingsScreen(programId: Long, player: Player, onBack: () -> Unit) {
             Folders.labelFor(it.name, if (folderOk) it.folderUri else "")
     }
 
+    var remoteEpisodes by remember { mutableStateOf<List<ServerEpisode>>(emptyList()) }
+    var loadingRemote by remember { mutableStateOf(false) }
+    var downloadingId by remember { mutableStateOf<String?>(null) }
+
+    fun loadRemote() {
+        val p = program ?: return
+        if (Repo.apiToken.isBlank()) return
+        scope.launch {
+            loadingRemote = true
+            remoteEpisodes = withContext(Dispatchers.IO) {
+                runCatching {
+                    if (p.scheduleId.isNotEmpty()) {
+                        ServerClient.fetchEpisodes(
+                            scheduleId = p.scheduleId,
+                            title = p.name,
+                            slotMinutes = if (p.slotMinutes >= 0) p.slotMinutes else p.hour * 60 + p.minute,
+                            days = 30,
+                            leadMin = Repo.leadMin,
+                            trailMin = Repo.trailMin,
+                        )
+                    } else {
+                        EpisodeSync.customOccurrences(
+                            program = p,
+                            nowMs = System.currentTimeMillis(),
+                            daysBack = 14,
+                            leadMin = Repo.leadMin,
+                            trailMin = Repo.trailMin,
+                        ).mapNotNull { occ ->
+                            val st = runCatching { ServerClient.fetchClipStatus(occ.fromMs, occ.toMs) }.getOrNull()
+                                ?: return@mapNotNull null
+                            if (!st.available) return@mapNotNull null
+                            ServerEpisode(
+                                episodeId = occ.remoteId,
+                                scheduleId = "",
+                                title = p.name,
+                                airDate = occ.airDate.toString(),
+                                hour = p.hour,
+                                minute = p.minute,
+                                durationMin = p.durationMin,
+                                startEpochMs = occ.fromMs,
+                                endEpochMs = occ.toMs,
+                                bytes = st.bytes,
+                                gapSec = st.gapSec,
+                                status = st.status,
+                            )
+                        }
+                    }
+                }.getOrDefault(emptyList())
+            }
+            loadingRemote = false
+        }
+    }
+
+    LaunchedEffect(program?.id) { loadRemote() }
+
+    val downloadedRemoteIds = remember(list) {
+        list.asSequence().filter { it.uri.isNotEmpty() && it.remoteId.isNotEmpty() }.map { it.remoteId }.toSet()
+    }
+    val pendingRemote = remember(remoteEpisodes, downloadedRemoteIds) {
+        remoteEpisodes.filterNot { it.episodeId in downloadedRemoteIds }
+    }
+
     LaunchedEffect(player.playing) {
         while (player.playing) {
             player.tick()
@@ -97,10 +165,15 @@ fun RecordingsScreen(programId: Long, player: Player, onBack: () -> Unit) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "رجوع")
                     }
                 },
+                actions = {
+                    IconButton(onClick = { loadRemote() }, enabled = !loadingRemote) {
+                        Icon(Icons.Default.Refresh, contentDescription = "تحديث من الخادم")
+                    }
+                },
             )
         },
     ) { padding ->
-        if (list.isEmpty()) {
+        if (list.isEmpty() && pendingRemote.isEmpty() && !loadingRemote) {
             Column(
                 Modifier.fillMaxSize().padding(padding).padding(32.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -109,7 +182,7 @@ fun RecordingsScreen(programId: Long, player: Player, onBack: () -> Unit) {
                 Text("لا توجد تسجيلات بعد", style = MaterialTheme.typography.headlineSmall)
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    "ستظهر هنا بعد أول موعد للبرنامج.",
+                    "ستظهر هنا الحلقات بعد انتهاء موعد البرنامج وتوفرها على الخادم.",
                     style = MaterialTheme.typography.bodyLarge,
                     textAlign = TextAlign.Center,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -136,18 +209,98 @@ fun RecordingsScreen(programId: Long, player: Player, onBack: () -> Unit) {
                     }
                 }
             }
-            items(list, key = { it.id }) { r ->
-                RecordingRow(
-                    r = r,
-                    player = player,
-                    onPlay = {
-                        if (!player.toggle(r.uri)) {
-                            Toast.makeText(ctx, "الملف غير موجود — ربما حُذف من مدير الملفات", Toast.LENGTH_LONG).show()
-                        }
-                    },
-                    onShare = { shareAudio(ctx, r.uri, r.fileName) },
-                    onDelete = { deleteFor = r },
-                )
+
+            if (list.isNotEmpty()) {
+                item {
+                    Text(
+                        "المحفوظة على الهاتف (${Ar.num(list.size)})",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
+                items(list, key = { it.id }) { r ->
+                    RecordingRow(
+                        r = r,
+                        player = player,
+                        onPlay = {
+                            if (!player.toggle(r.uri)) {
+                                Toast.makeText(ctx, "الملف غير موجود — ربما حُذف من مدير الملفات", Toast.LENGTH_LONG).show()
+                            }
+                        },
+                        onShare = { shareAudio(ctx, r.uri, r.fileName) },
+                        onDelete = { deleteFor = r },
+                    )
+                }
+            }
+
+            if (loadingRemote) {
+                item {
+                    Row(
+                        Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                        Spacer(Modifier.size(10.dp))
+                        Text("جارٍ التحقق من الحلقات المتاحة على الخادم…", style = MaterialTheme.typography.bodyMedium)
+                    }
+                }
+            }
+
+            if (pendingRemote.isNotEmpty() && program != null) {
+                item {
+                    Text(
+                        "متاحة للتحميل من الخادم (${Ar.num(pendingRemote.size)})",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.padding(top = 6.dp),
+                    )
+                }
+                items(pendingRemote, key = { it.episodeId }) { ep ->
+                    RemoteEpisodeRow(
+                        ep = ep,
+                        downloading = downloadingId == ep.episodeId,
+                        enabled = downloadingId == null,
+                        onDownload = {
+                            scope.launch {
+                                downloadingId = ep.episodeId
+                                val res = if (program.scheduleId.isNotEmpty()) {
+                                    EpisodeSync.downloadSingleEpisode(
+                                        ctx = ctx,
+                                        episode = ep,
+                                        programId = program.id,
+                                        programName = program.name,
+                                        folderUri = program.folderUri,
+                                    )
+                                } else {
+                                    val airDate = runCatching { java.time.LocalDate.parse(ep.airDate) }
+                                        .getOrDefault(java.time.LocalDate.now())
+                                    EpisodeSync.downloadCustomOccurrence(
+                                        ctx = ctx,
+                                        occ = EpisodeSync.CustomOccurrence(
+                                            remoteId = ep.episodeId,
+                                            airDate = airDate,
+                                            fromMs = ep.startEpochMs,
+                                            toMs = ep.endEpochMs,
+                                        ),
+                                        programId = program.id,
+                                        programName = program.name,
+                                        folderUri = program.folderUri,
+                                    )
+                                }
+                                downloadingId = null
+                                res.fold(
+                                    onSuccess = {
+                                        Toast.makeText(ctx, "تم تحميل الحلقة ✓", Toast.LENGTH_SHORT).show()
+                                    },
+                                    onFailure = { e ->
+                                        Toast.makeText(ctx, ServerClient.describeError(e), Toast.LENGTH_LONG).show()
+                                    },
+                                )
+                            }
+                        },
+                    )
+                }
             }
         }
     }
@@ -172,6 +325,46 @@ fun RecordingsScreen(programId: Long, player: Player, onBack: () -> Unit) {
             },
             dismissButton = { TextButton(onClick = { deleteFor = null }) { Text("إلغاء") } },
         )
+    }
+}
+
+@Composable
+private fun RemoteEpisodeRow(
+    ep: ServerEpisode,
+    downloading: Boolean,
+    enabled: Boolean,
+    onDownload: () -> Unit,
+) {
+    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
+        Row(
+            Modifier.fillMaxWidth().padding(14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text(Ar.date(ep.startEpochMs), style = MaterialTheme.typography.titleMedium)
+                Text(
+                    "الساعة ${Ar.time(ep.hour, ep.minute)} · ${Ar.duration(ep.durationMin)} · ${Ar.size(ep.bytes)}",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                if (ep.status == RecStatus.PARTIAL) {
+                    Text(
+                        "ناقص: انقطع البث ${Ar.minutes(maxOf(1, ep.gapSec / 60))} تقريباً",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.secondary,
+                    )
+                }
+            }
+            Spacer(Modifier.size(10.dp))
+            FilledTonalButton(onClick = onDownload, enabled = enabled) {
+                if (downloading) {
+                    CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                } else {
+                    Text("تحميل")
+                }
+            }
+        }
     }
 }
 
@@ -210,8 +403,8 @@ private fun RecordingRow(
                     }
                     if (r.status == RecStatus.PARTIAL || failed) {
                         Text(
-                            if (failed) r.error.ifEmpty { "فشل التسجيل" }
-                            else "ناقص: انقطع الاتصال ${Ar.minutes(maxOf(1, r.gapSec / 60))} تقريباً",
+                            if (failed) r.error.ifEmpty { "فشل التحميل" }
+                            else "ناقص: انقطع البث ${Ar.minutes(maxOf(1, r.gapSec / 60))} تقريباً",
                             style = MaterialTheme.typography.bodyMedium,
                             fontWeight = FontWeight.SemiBold,
                             color = if (failed) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.secondary,
@@ -228,7 +421,6 @@ private fun RecordingRow(
                 }
             }
             if (isCurrent && player.duration > 0) {
-                // Seek bar runs left-to-right like any audio player.
                 CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                     Column {
                         Slider(
@@ -253,6 +445,5 @@ private fun subtitle(r: Recording): String {
     val start = Ar.time(r.startedAt)
     if (r.status == RecStatus.FAILED) return "الساعة $start"
     val minutes = ((r.endedAt - r.startedAt) / 60_000).toInt().coerceAtLeast(1)
-    val stopped = if (r.status == RecStatus.STOPPED) " · أُوقف يدوياً" else ""
-    return "الساعة $start · ${Ar.duration(minutes)} · ${Ar.size(r.bytes)}$stopped"
+    return "الساعة $start · ${Ar.duration(minutes)} · ${Ar.size(r.bytes)}"
 }
