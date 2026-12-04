@@ -114,30 +114,88 @@ class SchedulerTest {
     }
 
     @Test
-    fun nextSyncAtTargetsNext0130CairoStrictlyOverOneMinuteAhead() {
+    fun nextSyncAtTargetsNext0005CairoStrictlyOverOneMinuteAhead() {
         val date = LocalDate.of(2026, 11, 30)
 
-        // Before 01:30 -> same day 01:30.
-        val sameDay = Scheduler.nextSyncAt(ms(date, 1, 0))
-        assertEquals(ms(date, 1, 30), sameDay)
+        // Before 00:05 -> same day 00:05.
+        val sameDay = Scheduler.nextSyncAt(ms(date, 0, 0))
+        assertEquals(ms(date, 0, 5), sameDay)
 
-        // At 01:29:30 (only 30s away) -> next day 01:30.
-        val withinMinute = Scheduler.nextSyncAt(ms(date, 1, 29, 30))
-        assertEquals(ms(date.plusDays(1), 1, 30), withinMinute)
+        // At 00:04:30 (only 30s away) -> next day 00:05.
+        val withinMinute = Scheduler.nextSyncAt(ms(date, 0, 4, 30))
+        assertEquals(ms(date.plusDays(1), 0, 5), withinMinute)
 
-        // After 01:30 -> next day 01:30.
+        // After 00:05 -> next day 00:05.
         val afterSync = Scheduler.nextSyncAt(ms(date, 14, 0))
-        assertEquals(ms(date.plusDays(1), 1, 30), afterSync)
+        assertEquals(ms(date.plusDays(1), 0, 5), afterSync)
     }
 
     @Test
-    fun hasSyncedProgramsRequiresEnabledAndNonEmptyScheduleId() {
+    fun hasSyncedProgramsRequiresEnabledAndSyncedState() {
         val manual = Program(id = 1, name = "يدوي", hour = 10, minute = 0, durationMin = 30, enabled = true, scheduleId = "")
         val disabledSynced = Program(id = 2, name = "متوقف", hour = 11, minute = 0, durationMin = 30, enabled = false, scheduleId = "prog_abc")
         val activeSynced = Program(id = 3, name = "متزامن", hour = 12, minute = 0, durationMin = 30, enabled = true, scheduleId = "prog_def")
+        val awaiting = Program(id = 4, name = "مراقب", hour = 0, minute = 0, durationMin = 30, enabled = true, awaitingSchedule = true)
 
         assertFalse(Scheduler.hasSyncedPrograms(listOf(manual, disabledSynced)))
         assertTrue(Scheduler.hasSyncedPrograms(listOf(manual, disabledSynced, activeSynced)))
+        assertTrue(Scheduler.hasSyncedPrograms(listOf(manual, awaiting)))
+    }
+
+    @Test
+    fun nextOccurrenceReturnsNullForAwaitingSchedule() {
+        val date = LocalDate.of(2026, 11, 30)
+        val awaiting = Program(
+            id = 1, name = "حديث الروح", hour = 0, minute = 0, durationMin = 30,
+            scheduleId = "prog_watch", awaitingSchedule = true,
+        )
+        assertNull(Scheduler.nextOccurrence(awaiting, ms(date, 9, 0), catchUp = true, lead = 1, trail = 2, handledUntil = 0, zone = cairo))
+    }
+
+    @Test
+    fun nextOccurrenceUsesObservedDaysAndConfirmedDate() {
+        val monday = LocalDate.of(2026, 11, 30)
+        val tuesday = LocalDate.of(2026, 12, 1)
+        val weeklyAuto = Program(
+            id = 1,
+            name = "اقرؤا القرآن",
+            hour = 17,
+            minute = 15,
+            durationMin = 30,
+            days = ALL_DAYS,
+            scheduleId = "prog_iqra",
+            observedDays = DayOfWeek.SUNDAY.bit() or DayOfWeek.TUESDAY.bit() or DayOfWeek.THURSDAY.bit(),
+        )
+
+        // On Monday without confirmedDate -> skips Monday and targets Tuesday.
+        val nextTue = Scheduler.nextOccurrence(weeklyAuto, ms(monday, 10, 0), catchUp = false, lead = 1, trail = 2, handledUntil = 0, zone = cairo)
+        assertEquals(tuesday, nextTue!!.airDate)
+
+        // If online sync confirms Monday airing -> schedules Monday automatically.
+        val confirmedMon = weeklyAuto.copy(confirmedDate = monday.toString())
+        val nextMon = Scheduler.nextOccurrence(confirmedMon, ms(monday, 10, 0), catchUp = false, lead = 1, trail = 2, handledUntil = 0, zone = cairo)
+        assertEquals(monday, nextMon!!.airDate)
+    }
+
+    @Test
+    fun nextOccurrencePinsSyncedProgramsToCairoByDefault() {
+        val newYork = ZoneId.of("America/New_York")
+        val synced = Program(
+            id = 1, name = "الإسلام والحياة", hour = 15, minute = 5, durationMin = 48,
+            scheduleId = "prog_islam",
+        )
+        val manual = synced.copy(scheduleId = "")
+
+        assertEquals(Scheduler.CAIRO_ZONE, Scheduler.zoneFor(synced, newYork))
+        assertEquals(newYork, Scheduler.zoneFor(manual, newYork))
+
+        // Call nextOccurrence without passing zone; synced program must still compute in Africa/Cairo.
+        val date = LocalDate.of(2026, 11, 30)
+        val from = ms(date, 12, 0, zone = cairo)
+        val occ = Scheduler.nextOccurrence(synced, from, catchUp = false, lead = 0, trail = 0, handledUntil = 0)
+        assertNotNull(occ)
+        assertEquals(date, occ!!.airDate)
+        assertEquals(ms(date, 15, 5, zone = cairo), occ.startAt)
     }
 
     @Test

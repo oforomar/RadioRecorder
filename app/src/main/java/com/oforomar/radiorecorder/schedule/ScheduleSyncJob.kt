@@ -17,8 +17,8 @@ import kotlinx.coroutines.launch
 
 /**
  * Network-aware background job that refreshes today's radio schedule.
- * Scheduled by the daily 01:30 Cairo alarm: runs immediately when online, or waits
- * until connectivity returns and retries with exponential backoff on transient failures.
+ * Scheduled by the daily 00:05 Cairo alarm (and boot/system catch-up): runs immediately when online,
+ * or waits until connectivity returns and retries with exponential backoff on transient failures.
  */
 class ScheduleSyncJob : JobService() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)

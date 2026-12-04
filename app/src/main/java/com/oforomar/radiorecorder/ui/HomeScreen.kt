@@ -127,12 +127,29 @@ fun HomeScreen(
     val recordingCounts = remember(recordings) {
         recordings.asSequence().filter { it.uri.isNotEmpty() }.groupingBy { it.programId }.eachCount()
     }
-    val nextLabels = remember(programs, now) {
-        val today = Instant.ofEpochMilli(now).atZone(ZoneId.systemDefault()).toLocalDate()
-        programs.associate { p ->
+    val deviceZone = ZoneId.systemDefault()
+    val (nextLabels, displayTimes) = remember(programs, now, deviceZone) {
+        val localToday = Instant.ofEpochMilli(now).atZone(deviceZone).toLocalDate()
+        val labels = HashMap<Long, String>(programs.size)
+        val times = HashMap<Long, ProgramActions.DisplayTime>(programs.size)
+        for (p in programs) {
             val occ = if (p.enabled) Scheduler.nextOccurrence(p, now, catchUp = false) else null
-            p.id to ProgramActions.formatNextRecordingLabel(p, occ, today)
+            val programToday = Instant.ofEpochMilli(now).atZone(Scheduler.zoneFor(p, deviceZone)).toLocalDate()
+            labels[p.id] = ProgramActions.formatNextRecordingLabel(
+                program = p,
+                occ = occ,
+                today = programToday,
+                deviceZone = deviceZone,
+                localToday = localToday,
+            )
+            times[p.id] = ProgramActions.formatProgramDisplayTime(
+                program = p,
+                nowMs = now,
+                deviceZone = deviceZone,
+                referenceDate = occ?.airDate,
+            )
         }
+        labels to times
     }
 
     var timeEditFor by remember { mutableStateOf<Program?>(null) }
@@ -142,6 +159,7 @@ fun HomeScreen(
         programs = programs,
         recordingCounts = recordingCounts,
         nextLabels = nextLabels,
+        displayTimes = displayTimes,
         active = active,
         issues = issues,
         folderProblems = folderProblems,
@@ -173,10 +191,11 @@ fun HomeScreen(
     )
 
     timeEditFor?.let { p ->
+        val showCairoHint = p.isSynced && ProgramActions.isDifferentTimezoneFromCairo(now, deviceZone)
         TimePickerDialog(
             hour = p.hour,
             minute = p.minute,
-            title = "موعد «${p.name}»",
+            title = if (showCairoHint) "موعد «${p.name}» (بتوقيت القاهرة)" else "موعد «${p.name}»",
             onDismiss = { timeEditFor = null },
             onConfirm = { h, m ->
                 timeEditFor = null
@@ -212,6 +231,7 @@ internal fun HomeContent(
     programs: List<Program>,
     recordingCounts: Map<Long, Int>,
     nextLabels: Map<Long, String>,
+    displayTimes: Map<Long, ProgramActions.DisplayTime>,
     active: Map<Long, RecorderState.Active>,
     issues: List<Health.Issue>,
     folderProblems: Set<Long>,
@@ -271,6 +291,7 @@ internal fun HomeContent(
                 ProgramCard(
                     p = p,
                     nextLabel = nextLabels[p.id].orEmpty(),
+                    displayTime = displayTimes[p.id] ?: ProgramActions.formatProgramDisplayTime(p),
                     active = active[p.id],
                     folderProblem = p.id in folderProblems,
                     recordingCount = recordingCounts[p.id] ?: 0,
@@ -297,6 +318,7 @@ internal fun HomeContent(
 private fun ProgramCard(
     p: Program,
     nextLabel: String,
+    displayTime: ProgramActions.DisplayTime,
     active: RecorderState.Active?,
     folderProblem: Boolean,
     recordingCount: Int,
@@ -335,8 +357,8 @@ private fun ProgramCard(
                     .padding(vertical = 4.dp),
             ) {
                 Text(
-                    Ar.time(p.hour, p.minute),
-                    style = MaterialTheme.typography.displaySmall,
+                    displayTime.primary,
+                    style = if (p.awaitingSchedule) MaterialTheme.typography.headlineSmall else MaterialTheme.typography.displaySmall,
                     color = if (dim) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.primary,
                 )
                 Spacer(Modifier.width(10.dp))
@@ -347,8 +369,15 @@ private fun ProgramCard(
                     modifier = Modifier.size(22.dp),
                 )
             }
+            if (displayTime.secondary != null) {
+                Text(
+                    displayTime.secondary,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
             Text(
-                "${Ar.duration(p.durationMin)} · ${Ar.days(p.days)}",
+                ProgramActions.formatProgramSubtitle(p),
                 style = MaterialTheme.typography.bodyLarge,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

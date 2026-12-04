@@ -4,6 +4,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import com.oforomar.radiorecorder.data.Repo
+import com.oforomar.radiorecorder.data.ScheduleSync
 import com.oforomar.radiorecorder.record.Notifier
 import com.oforomar.radiorecorder.record.RecordRequest
 import com.oforomar.radiorecorder.record.RecorderService
@@ -28,7 +29,7 @@ class AlarmReceiver : BroadcastReceiver() {
         // Arm the following airing first, so one failure never breaks the chain.
         Scheduler.schedule(ctx, program, catchUp = false, from = maxOf(start, System.currentTimeMillis()) + 1_000)
 
-        if (!program.enabled || program.isSkippedOn(airDate)) return
+        if (!program.enabled || !program.airsOn(airDate)) return
         if (end - System.currentTimeMillis() < 60_000) {
             Notifier.missed(ctx, program.name)
             return
@@ -59,5 +60,19 @@ class AlarmReceiver : BroadcastReceiver() {
 class SystemEventsReceiver : BroadcastReceiver() {
     override fun onReceive(ctx: Context, intent: Intent) {
         Scheduler.rescheduleAll(ctx, catchUp = true)
+        if (!Scheduler.hasSyncedPrograms()) return
+        val appCtx = ctx.applicationContext
+        val pending = goAsync()
+        Repo.runIo {
+            try {
+                runCatching {
+                    if (!ScheduleSync.hasCachedToday(appCtx)) {
+                        ScheduleSyncJob.enqueue(appCtx)
+                    }
+                }
+            } finally {
+                pending.finish()
+            }
+        }
     }
 }
