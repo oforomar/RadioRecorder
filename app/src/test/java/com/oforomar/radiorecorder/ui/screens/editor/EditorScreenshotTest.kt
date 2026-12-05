@@ -52,4 +52,11 @@ class EditorScreenshotTest {
         composeRule.setContent { EditorErrorLightPreview() }
         composeRule.onRoot().captureRoboImage("src/test/snapshots/editor_error_light.png")
     }
+
+    @Test
+    @Config(sdk = [34], application = Application::class, qualifiers = "w412dp-h892dp-xhdpi")
+    fun editorAwaitingLight() {
+        composeRule.setContent { EditorAwaitingLightPreview() }
+        composeRule.onRoot().captureRoboImage("src/test/snapshots/editor_awaiting_light.png")
+    }
 }

@@ -202,7 +202,7 @@ fun ScheduleSheetLightPreview() {
     RadioMinimalTheme(darkTheme = false) {
         AppSheetPreviewFrame(
             title = SampleDhuhr.title,
-            subtitle = "${Ar.time(SampleDhuhr.hour, SampleDhuhr.minute)} · ${Ar.duration(SampleDhuhr.durationMin)}",
+            subtitle = formatItemTimeAndDuration(SampleDhuhr, isCatalogMode = true),
         ) {
             ScheduleItemSheetBody(
                 sheet = ScheduleSheetState(
@@ -221,6 +221,31 @@ fun ScheduleSheetLightPreview() {
                 onDownloadEpisodeNow = {},
                 onToggleFolderOptions = {},
                 onToggleLockDays = {},
+                onPickFolder = {},
+                onResetFolder = {},
+            )
+        }
+    }
+}
+
+@Preview(name = "Schedule Watch Sheet — Light", showBackground = true, widthDp = 412)
+@Composable
+fun ScheduleWatchSheetLightPreview() {
+    RadioMinimalTheme(darkTheme = false) {
+        AppSheetPreviewFrame(
+            title = "خواطر الشيخ الشعراوي",
+            subtitle = "مراقبة تلقائية من الجدول",
+        ) {
+            WatchByNameSheetBody(
+                watch = ScheduleWatchSheetState(
+                    name = "خواطر الشيخ الشعراوي",
+                    folderUri = "",
+                    folderLabel = "الموسيقى › إذاعة القرآن › خواطر الشيخ الشعراوي",
+                    folderOk = true,
+                    showFolderOptions = true,
+                ),
+                onSaveWatchByName = {},
+                onToggleFolderOptions = {},
                 onPickFolder = {},
                 onResetFolder = {},
             )

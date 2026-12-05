@@ -219,12 +219,13 @@ fun ScheduleScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
+                    val baseCountText = when {
+                        state.isCatalogMode -> "كل البرامج المتاحة (${Ar.num(state.totalFilteredCount)} برنامج)"
+                        state.dateLabel.isNotEmpty() -> "جدول ${state.dateLabel} (${Ar.num(state.totalFilteredCount)} برنامج)"
+                        else -> "${Ar.num(state.totalFilteredCount)} برنامج"
+                    }
                     Text(
-                        text = when {
-                            state.isCatalogMode -> "كل البرامج المتاحة (${Ar.num(state.totalFilteredCount)} برنامج)"
-                            state.dateLabel.isNotEmpty() -> "جدول ${state.dateLabel} (${Ar.num(state.totalFilteredCount)} برنامج)"
-                            else -> "${Ar.num(state.totalFilteredCount)} برنامج"
-                        },
+                        text = if (state.showCairoTzHint) "$baseCountText · بتوقيت القاهرة" else baseCountText,
                         style = t.caption.tabular(),
                         color = c.textSecondary,
                     )
@@ -273,41 +274,62 @@ fun ScheduleScreen(
                 }
                 state.isEmpty -> {
                     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        val trimmedQuery = state.query.trim()
                         Column(
                             modifier = Modifier.fillMaxWidth(),
                             verticalArrangement = Arrangement.spacedBy(s.md),
                             horizontalAlignment = Alignment.CenterHorizontally,
                         ) {
-                            AppEmptyState(
-                                icon = RadioIcon,
-                                title = "لا توجد برامج مطابقة",
-                                message = if (state.isSearching) {
-                                    "جرّب كلمة بحث أخرى أو اطلب مراقبة البرنامج فور ظهوره في الجدول."
-                                } else {
-                                    "لم تصل بيانات جدول هذا اليوم بعد."
-                                },
-                                actionLabel = if (state.isSearching) "مسح البحث" else "تحديث",
-                                onAction = if (state.isSearching) {
-                                    { onQueryChange("") }
-                                } else {
-                                    onRefresh
-                                },
-                            )
-                            if (state.isSearching && state.canSearchAllPrograms) {
-                                AppButton(
-                                    text = "البحث في كل البرامج",
-                                    onClick = onSwitchToAllPrograms,
-                                    variant = AppButtonVariant.Secondary,
-                                    modifier = Modifier.fillMaxWidth(),
-                                )
-                            }
-                            if (state.isSearching && state.canWatchByName) {
-                                AppButton(
-                                    text = "سجّل «${state.query.trim()}» فور ظهوره في الجدول",
-                                    onClick = onWatchByName,
-                                    variant = AppButtonVariant.Secondary,
-                                    modifier = Modifier.fillMaxWidth(),
-                                )
+                            when {
+                                !state.isSearching -> {
+                                    AppEmptyState(
+                                        icon = RadioIcon,
+                                        title = "لا توجد برامج مطابقة",
+                                        message = "لم تصل بيانات جدول هذا اليوم بعد.",
+                                        actionLabel = "تحديث",
+                                        onAction = onRefresh,
+                                    )
+                                }
+                                state.canSearchAllPrograms -> {
+                                    AppEmptyState(
+                                        icon = RadioIcon,
+                                        title = "لا توجد نتائج في هذا اليوم",
+                                        message = "لم يُذع «$trimmedQuery» في هذا اليوم — ابحث عنه في كل البرامج المتاحة على الخادم.",
+                                        actionLabel = "البحث في كل البرامج",
+                                        onAction = onSwitchToAllPrograms,
+                                    )
+                                    if (state.canWatchByName) {
+                                        AppButton(
+                                            text = "مراقبة البرنامج فور ظهوره",
+                                            onClick = onWatchByName,
+                                            variant = AppButtonVariant.Secondary,
+                                            modifier = Modifier.fillMaxWidth(),
+                                        )
+                                    }
+                                }
+                                state.canWatchByName -> {
+                                    AppEmptyState(
+                                        icon = RadioIcon,
+                                        title = "غير موجود في الجدول حالياً",
+                                        message = "فعّل المراقبة التلقائية لـ«$trimmedQuery» ليُحمَّل فور ظهوره في الجدول.",
+                                        actionLabel = "مراقبة البرنامج تلقائياً",
+                                        onAction = onWatchByName,
+                                    )
+                                    AppButton(
+                                        text = "مسح البحث",
+                                        onClick = { onQueryChange("") },
+                                        variant = AppButtonVariant.Text,
+                                    )
+                                }
+                                else -> {
+                                    AppEmptyState(
+                                        icon = RadioIcon,
+                                        title = "لا توجد برامج مطابقة",
+                                        message = "هذا البرنامج مضاف بالفعل في قائمتك، أو جرّب كلمة بحث أخرى.",
+                                        actionLabel = "مسح البحث",
+                                        onAction = { onQueryChange("") },
+                                    )
+                                }
                             }
                         }
                     }
@@ -328,12 +350,16 @@ fun ScheduleScreen(
                             }
                             if (state.canWatchByName) {
                                 item(key = "watch_by_name") {
-                                    AppButton(
-                                        text = "سجّل «${state.query.trim()}» فور ظهوره في الجدول",
+                                    AppCard(
+                                        tone = AppCardTone.Subtle,
                                         onClick = onWatchByName,
-                                        variant = AppButtonVariant.Secondary,
-                                        modifier = Modifier.fillMaxWidth(),
-                                    )
+                                        clickDescription = "مراقبة البرنامج تلقائياً",
+                                    ) {
+                                        AppListRow(
+                                            title = "مراقبة «${state.query.trim()}» تلقائياً",
+                                            subtitle = "غير موجود بالاسم الكامل؟ سيُحمَّل فور ظهوره في الجدول.",
+                                        )
+                                    }
                                 }
                             }
                         } else {
@@ -362,10 +388,11 @@ fun ScheduleScreen(
     }
 
     state.sheet?.let { sheet ->
+        val baseSub = formatItemTimeAndDuration(sheet.item, sheet.isCatalogMode)
         AppSheet(
             onDismissRequest = onDismissSheet,
             title = sheet.item.title,
-            subtitle = formatItemTimeAndDuration(sheet.item, sheet.isCatalogMode),
+            subtitle = if (state.showCairoTzHint) "$baseSub · بتوقيت القاهرة" else baseSub,
         ) {
             ScheduleItemSheetBody(
                 sheet = sheet,
@@ -672,39 +699,41 @@ private fun ScheduleItemCard(
                     leading = { LivePulseDot(color = c.success, size = s.sm) },
                 )
             }
-            AppListRow(
-                title = item.title,
-                subtitle = row.subtitle,
-                caption = if (item.available) {
-                    if (item.bytes > 0) "متاح للتحميل الفوري · ${Ar.size(item.bytes)}"
-                    else "متاح للتحميل الفوري"
-                } else null,
-                captionColor = if (row.added) c.onAccentSoft else c.accent,
-                tabularSubtitle = true,
-                trailing = if (row.added) {
-                    {
-                        AppBadge(
-                            text = "مضاف",
-                            containerColor = c.accent,
-                            contentColor = c.onAccent,
-                            leading = {
-                                Icon(
-                                    imageVector = Icons.Default.Check,
-                                    contentDescription = null,
-                                    tint = c.onAccent,
-                                    modifier = Modifier.size(sz.iconSm),
-                                )
-                            },
-                        )
-                    }
-                } else null,
-            )
-            if (!row.daysLine.isNullOrBlank()) {
-                Text(
-                    text = row.daysLine,
-                    style = t.caption,
-                    color = if (row.added) c.onAccentSoft else c.textSecondary,
+            Column(verticalArrangement = Arrangement.spacedBy(s.xs)) {
+                AppListRow(
+                    title = item.title,
+                    subtitle = row.subtitle,
+                    caption = if (item.available) {
+                        if (item.bytes > 0) "متاح للتحميل الفوري · ${Ar.size(item.bytes)}"
+                        else "متاح للتحميل الفوري"
+                    } else null,
+                    captionColor = if (row.added) c.onAccentSoft else c.accent,
+                    tabularSubtitle = true,
+                    trailing = if (row.added) {
+                        {
+                            AppBadge(
+                                text = "مضاف",
+                                containerColor = c.accent,
+                                contentColor = c.onAccent,
+                                leading = {
+                                    Icon(
+                                        imageVector = Icons.Default.Check,
+                                        contentDescription = null,
+                                        tint = c.onAccent,
+                                        modifier = Modifier.size(sz.iconSm),
+                                    )
+                                },
+                            )
+                        }
+                    } else null,
                 )
+                if (!row.daysLine.isNullOrBlank()) {
+                    Text(
+                        text = row.daysLine,
+                        style = t.caption,
+                        color = c.textSecondary,
+                    )
+                }
             }
         }
     }

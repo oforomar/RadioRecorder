@@ -44,7 +44,7 @@ class UiLogicTest {
         assertEquals("التحميل التلقائي متوقف", formatHomeCardStatus(pausedEarly, today))
         assertEquals("تحميل تلقائي من الخادم", formatHomeCardStatus(morning, today))
         assertEquals(
-            "بانتظار ظهوره في الجدول — سيُحمَّل تلقائياً فور إضافته",
+            "سيُحمَّل تلقائياً فور ظهوره في الجدول",
             formatHomeCardStatus(awaiting, today),
         )
         val skipped = morning.copy(scheduleId = "prog_1", skippedDate = "2026-12-04")

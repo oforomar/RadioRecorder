@@ -246,6 +246,7 @@ class ScheduleViewModel(application: Application) : AndroidViewModel(application
             totalFilteredCount = rows.size,
             canWatchByName = canWatchByName,
             canSearchAllPrograms = !isCatalogMode && normalizedQuery.isNotEmpty(),
+            showCairoTzHint = ProgramActions.isDifferentTimezoneFromCairo(),
             errorMessage = feedIn.error,
             sheet = sheet,
             watchSheet = watchSheet,

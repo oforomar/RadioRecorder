@@ -64,4 +64,10 @@ class HomeScreenshotTest {
         composeRule.setContent { HomeErrorDarkPreview() }
         composeRule.onRoot().captureRoboImage("src/test/snapshots/home_error_dark.png")
     }
+
+    @Test
+    fun homeAwaitingAndTimezoneLight() {
+        composeRule.setContent { HomeAwaitingAndTimezoneLightPreview() }
+        composeRule.onRoot().captureRoboImage("src/test/snapshots/home_awaiting_timezone_light.png")
+    }
 }

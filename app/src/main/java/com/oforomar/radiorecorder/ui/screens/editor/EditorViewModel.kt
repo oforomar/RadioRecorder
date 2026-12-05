@@ -65,6 +65,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
             folderUri = initialFolder,
             folderLabel = Folders.labelFor(initialName.ifBlank { "اسم البرنامج" }, initialFolder),
             folderOk = true,
+            awaitingSchedule = existing?.awaitingSchedule == true,
         )
         checkFolder(initialFolder)
     }
@@ -89,7 +90,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
 
     fun onConfirmTime(hour: Int, minute: Int) {
         timeEdited = true
-        _uiState.update { it.copy(hour = hour, minute = minute, showTimePicker = false) }
+        _uiState.update { it.copy(hour = hour, minute = minute, awaitingSchedule = false, showTimePicker = false) }
     }
 
     fun onDecreaseDuration() {

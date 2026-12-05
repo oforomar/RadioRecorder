@@ -514,53 +514,63 @@ private fun HomeProgramCard(
                 )
             }
 
-            // Broadcast time badge (tappable, tabular numerals) + duration/days
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(s.md),
-                modifier = Modifier.fillMaxWidth(),
-            ) {
+            // Broadcast time badge (tappable for timed programs, calm non-interactive pill when awaiting schedule)
+            Column(verticalArrangement = Arrangement.spacedBy(s.xs)) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(s.sm),
-                    modifier = Modifier
-                        .clip(r.mdShape)
-                        .background(if (dim) c.background else c.surfaceLow)
-                        .clickable {
-                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onTimeClick()
-                        }
-                        .heightIn(min = sz.minTouchTarget)
-                        .padding(horizontal = s.md, vertical = s.sm)
-                        .semantics { contentDescription = "تغيير موعد ${p.name}" },
+                    horizontalArrangement = Arrangement.spacedBy(s.md),
+                    modifier = Modifier.fillMaxWidth(),
                 ) {
+                    if (p.awaitingSchedule) {
+                        AppBadge(
+                            text = item.primaryTimeText,
+                            containerColor = if (dim) c.background else c.accentSoft,
+                            contentColor = if (dim) c.textSecondary else c.onAccentSoft,
+                        )
+                    } else {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(s.sm),
+                            modifier = Modifier
+                                .clip(r.mdShape)
+                                .background(if (dim) c.background else c.surfaceLow)
+                                .clickable {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onTimeClick()
+                                }
+                                .heightIn(min = sz.minTouchTarget)
+                                .padding(horizontal = s.md, vertical = s.sm)
+                                .semantics { contentDescription = "تغيير موعد ${p.name}" },
+                        ) {
+                            Text(
+                                text = item.primaryTimeText,
+                                style = t.screenTitle.tabular(),
+                                color = if (dim) c.textSecondary else c.accent,
+                            )
+                            Icon(
+                                imageVector = ClockIcon,
+                                contentDescription = null,
+                                tint = if (dim) c.textTertiary else c.accent,
+                                modifier = Modifier.size(sz.iconSm),
+                            )
+                        }
+                    }
+
                     Text(
-                        text = item.primaryTimeText,
-                        style = if (p.awaitingSchedule) t.body.semibold() else t.screenTitle.tabular(),
-                        color = if (dim) c.textSecondary else c.accent,
-                    )
-                    Icon(
-                        imageVector = ClockIcon,
-                        contentDescription = null,
-                        tint = if (dim) c.textTertiary else c.accent,
-                        modifier = Modifier.size(sz.iconSm),
+                        text = item.subtitleText,
+                        style = t.secondary.tabular(),
+                        color = c.textSecondary,
+                        modifier = Modifier.weight(1f),
                     )
                 }
 
-                Text(
-                    text = item.subtitleText,
-                    style = t.secondary,
-                    color = c.textSecondary,
-                    modifier = Modifier.weight(1f),
-                )
-            }
-
-            item.secondaryTimeText?.let { cairoNote ->
-                Text(
-                    text = cairoNote,
-                    style = t.caption.tabular(),
-                    color = c.textSecondary,
-                )
+                item.secondaryTimeText?.let { cairoNote ->
+                    Text(
+                        text = cairoNote,
+                        style = t.caption.tabular(),
+                        color = if (dim) c.textTertiary else c.textSecondary,
+                    )
+                }
             }
 
             Text(

@@ -71,4 +71,11 @@ class ScheduleScreenshotTest {
         composeRule.setContent { ScheduleSheetLightPreview() }
         composeRule.onRoot().captureRoboImage("src/test/snapshots/schedule_sheet_light.png")
     }
+
+    @Test
+    @Config(sdk = [34], application = Application::class, qualifiers = "w412dp-h640dp-xhdpi")
+    fun scheduleWatchSheetLight() {
+        composeRule.setContent { ScheduleWatchSheetLightPreview() }
+        composeRule.onRoot().captureRoboImage("src/test/snapshots/schedule_watch_sheet_light.png")
+    }
 }

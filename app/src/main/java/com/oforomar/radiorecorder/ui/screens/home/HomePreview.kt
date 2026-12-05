@@ -3,6 +3,7 @@ package com.oforomar.radiorecorder.ui.screens.home
 import android.content.res.Configuration
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.tooling.preview.Preview
+import com.oforomar.radiorecorder.data.ProgramActions
 import com.oforomar.radiorecorder.model.ALL_DAYS
 import com.oforomar.radiorecorder.model.Program
 import com.oforomar.radiorecorder.model.bit
@@ -98,6 +99,47 @@ fun HomeContentDarkPreview() {
 @Composable
 fun HomeContentLargeFontPreview() {
     RadioMinimalTheme(darkTheme = false) { PreviewHomeHost(SampleHomeContentState) }
+}
+
+@Preview(name = "Home Awaiting & Timezone — Light", showBackground = true, widthDp = 412, heightDp = 892)
+@Composable
+fun HomeAwaitingAndTimezoneLightPreview() {
+    RadioMinimalTheme(darkTheme = false) {
+        PreviewHomeHost(
+            HomeUiState(
+                programs = listOf(
+                    HomeProgramItem(
+                        program = Program(
+                            id = 1L,
+                            name = "قرآن الفجر",
+                            hour = 5,
+                            minute = 15,
+                            durationMin = 45,
+                            days = ALL_DAYS,
+                            scheduleId = "prog_fajr",
+                            observedDays = DayOfWeek.SUNDAY.bit() or DayOfWeek.TUESDAY.bit(),
+                            enabled = true,
+                        ),
+                        statusLabel = "تحميل تلقائي من الخادم",
+                        recordingCount = 6,
+                        folderProblem = false,
+                        primaryTimeText = "٣:١٥ ص",
+                        secondaryTimeText = "بتوقيتك · ٥:١٥ ص بتوقيت القاهرة",
+                        subtitleText = "٤٥ دقيقة · الأحد، الثلاثاء (تلقائي)",
+                    ),
+                    HomeProgramItem(
+                        program = ProgramActions.buildAwaitingProgram("خواطر الشيخ الشعراوي").copy(id = 2L),
+                        statusLabel = "سيُحمَّل تلقائياً فور ظهوره في الجدول",
+                        recordingCount = 0,
+                        folderProblem = false,
+                        primaryTimeText = "بانتظار الجدول",
+                        secondaryTimeText = null,
+                        subtitleText = "مراقبة تلقائية من الجدول",
+                    ),
+                ),
+            ),
+        )
+    }
 }
 
 @Preview(name = "Home Empty — Light", showBackground = true, widthDp = 412, heightDp = 892)

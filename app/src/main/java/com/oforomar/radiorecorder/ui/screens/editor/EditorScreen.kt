@@ -223,60 +223,76 @@ fun EditorScreen(
                             tint = c.accent,
                             modifier = Modifier.size(sz.iconMd),
                         )
-                        Text(
-                            text = Ar.time(state.hour, state.minute),
-                            style = t.screenTitle.tabular(),
-                            color = c.accent,
-                            modifier = Modifier.weight(1f),
-                        )
-                        Text(
-                            text = "تغيير",
-                            style = t.secondary.semibold(),
-                            color = c.accent,
-                        )
+                        if (state.awaitingSchedule) {
+                            Text(
+                                text = "يُحدَّد تلقائياً من الجدول",
+                                style = t.body.semibold(),
+                                color = c.accent,
+                                modifier = Modifier.weight(1f),
+                            )
+                            Text(
+                                text = "تحديد يدوي",
+                                style = t.secondary.semibold(),
+                                color = c.accent,
+                            )
+                        } else {
+                            Text(
+                                text = Ar.time(state.hour, state.minute),
+                                style = t.screenTitle.tabular(),
+                                color = c.accent,
+                                modifier = Modifier.weight(1f),
+                            )
+                            Text(
+                                text = "تغيير",
+                                style = t.secondary.semibold(),
+                                color = c.accent,
+                            )
+                        }
                     }
                 }
             }
 
-            // 3. Duration stepper + presets
-            Column(verticalArrangement = Arrangement.spacedBy(s.md)) {
-                Text("مدة التسجيل", style = t.sectionTitle, color = c.textPrimary)
-                AppCard(tone = AppCardTone.Default) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        StepperIconBox(
-                            icon = MinusIcon,
-                            contentDescription = "إنقاص المدة",
-                            enabled = state.durationMin > 5,
-                            onClick = onDecreaseDuration,
-                        )
-                        Text(
-                            text = Ar.duration(state.durationMin),
-                            style = t.sectionTitle.tabular(),
-                            color = c.textPrimary,
-                            textAlign = TextAlign.Center,
-                            modifier = Modifier.weight(1f),
-                        )
-                        StepperIconBox(
-                            icon = Icons.Default.Add,
-                            contentDescription = "زيادة المدة",
-                            enabled = state.durationMin < 600,
-                            onClick = onIncreaseDuration,
-                        )
+            // 3. Duration stepper + presets (hidden while awaiting automatic schedule discovery)
+            if (!state.awaitingSchedule) {
+                Column(verticalArrangement = Arrangement.spacedBy(s.md)) {
+                    Text("مدة التسجيل", style = t.sectionTitle, color = c.textPrimary)
+                    AppCard(tone = AppCardTone.Default) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            StepperIconBox(
+                                icon = MinusIcon,
+                                contentDescription = "إنقاص المدة",
+                                enabled = state.durationMin > 5,
+                                onClick = onDecreaseDuration,
+                            )
+                            Text(
+                                text = Ar.duration(state.durationMin),
+                                style = t.sectionTitle.tabular(),
+                                color = c.textPrimary,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.weight(1f),
+                            )
+                            StepperIconBox(
+                                icon = Icons.Default.Add,
+                                contentDescription = "زيادة المدة",
+                                enabled = state.durationMin < 600,
+                                onClick = onIncreaseDuration,
+                            )
+                        }
                     }
-                }
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(s.sm),
-                    verticalArrangement = Arrangement.spacedBy(s.sm),
-                ) {
-                    listOf(15, 30, 45, 60, 90, 120).forEach { mins ->
-                        TonalSelectablePill(
-                            label = Ar.duration(mins),
-                            selected = state.durationMin == mins,
-                            onClick = { onSelectDuration(mins) },
-                        )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(s.sm),
+                        verticalArrangement = Arrangement.spacedBy(s.sm),
+                    ) {
+                        listOf(15, 30, 45, 60, 90, 120).forEach { mins ->
+                            TonalSelectablePill(
+                                label = Ar.duration(mins),
+                                selected = state.durationMin == mins,
+                                onClick = { onSelectDuration(mins) },
+                            )
+                        }
                     }
                 }
             }
@@ -393,8 +409,8 @@ fun EditorScreen(
 
     if (state.showTimePicker) {
         TimePickerDialog(
-            hour = state.hour,
-            minute = state.minute,
+            hour = if (state.awaitingSchedule) 21 else state.hour,
+            minute = if (state.awaitingSchedule) 0 else state.minute,
             title = "موعد البرنامج (بتوقيت القاهرة)",
             onDismiss = onDismissTimePicker,
             onConfirm = onConfirmTime,

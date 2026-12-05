@@ -82,3 +82,18 @@ fun EditorErrorLightPreview() {
         )
     }
 }
+
+@Preview(name = "Editor Awaiting — Light", showBackground = true, widthDp = 412, heightDp = 892)
+@Composable
+fun EditorAwaitingLightPreview() {
+    RadioMinimalTheme(darkTheme = false) {
+        PreviewEditorHost(
+            EditorUiState(
+                isNew = false,
+                name = "خواطر الشيخ الشعراوي",
+                awaitingSchedule = true,
+                folderLabel = "الموسيقى › إذاعة القرآن › خواطر الشيخ الشعراوي",
+            ),
+        )
+    }
+}

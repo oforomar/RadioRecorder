@@ -16,6 +16,7 @@ data class EditorUiState(
     val folderUri: String = "",
     val folderLabel: String = "",
     val folderOk: Boolean = true,
+    val awaitingSchedule: Boolean = false,
     val nameError: Boolean = false,
     val daysError: Boolean = false,
     val showTimePicker: Boolean = false,

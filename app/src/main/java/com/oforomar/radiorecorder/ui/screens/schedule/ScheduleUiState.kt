@@ -153,6 +153,7 @@ data class ScheduleUiState(
     val totalFilteredCount: Int = 0,
     val canWatchByName: Boolean = false,
     val canSearchAllPrograms: Boolean = false,
+    val showCairoTzHint: Boolean = false,
     val errorMessage: String? = null,
     val sheet: ScheduleSheetState? = null,
     val watchSheet: ScheduleWatchSheetState? = null,

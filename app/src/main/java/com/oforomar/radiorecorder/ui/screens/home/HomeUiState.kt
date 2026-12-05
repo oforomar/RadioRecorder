@@ -61,7 +61,7 @@ internal fun sortProgramsForHome(programs: List<Program>): List<Program> =
 /** Distilled status copy for Home cards (omits broadcast time already shown in the time pill). */
 internal fun formatHomeCardStatus(program: Program, today: LocalDate): String = when {
     !program.enabled -> "التحميل التلقائي متوقف"
-    program.awaitingSchedule -> "بانتظار ظهوره في الجدول — سيُحمَّل تلقائياً فور إضافته"
+    program.awaitingSchedule -> "سيُحمَّل تلقائياً فور ظهوره في الجدول"
     program.isSkippedOn(today) && program.usuallyRunsOn(today.dayOfWeek) -> "لا يُذاع اليوم · تحميل تلقائي من الخادم"
     else -> "تحميل تلقائي من الخادم"
 }
