@@ -1,0 +1,185 @@
+package com.oforomar.radiorecorder.ui.screens.schedule
+
+import android.content.res.Configuration
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.tooling.preview.Preview
+import com.oforomar.radiorecorder.model.ScheduleItem
+import com.oforomar.radiorecorder.ui.components.AppSheetPreviewFrame
+import com.oforomar.radiorecorder.ui.theme.RadioMinimalTheme
+import com.oforomar.radiorecorder.util.Ar
+
+private val SampleFajr = ScheduleItem(
+    id = "prog_fajr",
+    title = "قرآن الفجر",
+    hour = 5,
+    minute = 15,
+    durationMin = 45,
+    episodeId = "ep_fajr_20261204",
+    available = true,
+    bytes = 18L * 1024 * 1024,
+)
+
+private val SampleDhuhr = ScheduleItem(
+    id = "prog_dhuhr",
+    title = "تلاوة الظهيرة — الشيخ محمود خليل الحصري",
+    hour = 13,
+    minute = 0,
+    durationMin = 30,
+    episodeId = "ep_dhuhr_20261204",
+    available = true,
+    bytes = 12L * 1024 * 1024,
+)
+
+private val SampleIsha = ScheduleItem(
+    id = "prog_isha",
+    title = "بريد الإسلام",
+    hour = 21,
+    minute = 0,
+    durationMin = 30,
+    available = false,
+)
+
+internal val SampleScheduleContentState = ScheduleUiState(
+    hasFeed = true,
+    dateLabel = "اليوم",
+    dateOptions = listOf(
+        ArchiveDateOption("2026-12-04", "اليوم", selected = true),
+        ArchiveDateOption("2026-12-03", "أمس", selected = false),
+        ArchiveDateOption("2026-12-02", "الأربعاء ٢ ديسمبر", selected = false),
+        ArchiveDateOption("2026-12-01", "الثلاثاء ١ ديسمبر", selected = false),
+    ),
+    periodGroups = listOf(
+        SchedulePeriodGroup(
+            period = BroadcastPeriod.FAJR_MORNING,
+            items = listOf(
+                ScheduleRowItem("prog_fajr_315", SampleFajr, added = true, onAirNow = false),
+            ),
+        ),
+        SchedulePeriodGroup(
+            period = BroadcastPeriod.NOON_ASR,
+            items = listOf(
+                ScheduleRowItem("prog_dhuhr_780", SampleDhuhr, added = false, onAirNow = true),
+            ),
+        ),
+        SchedulePeriodGroup(
+            period = BroadcastPeriod.MAGHRIB_ISHA,
+            items = listOf(
+                ScheduleRowItem("prog_isha_1260", SampleIsha, added = false, onAirNow = false),
+            ),
+        ),
+    ),
+    totalFilteredCount = 3,
+)
+
+@Composable
+private fun PreviewScheduleHost(state: ScheduleUiState) {
+    ScheduleScreen(
+        state = state,
+        onBack = {},
+        onRefresh = {},
+        onQueryChange = {},
+        onSelectDate = {},
+        onSelectItem = {},
+        onCustomTime = {},
+        onDismissSheet = {},
+        onSaveSubscription = {},
+        onDownloadEpisodeNow = {},
+        onToggleFolderOptions = {},
+        onPickFolder = {},
+        onResetFolder = {},
+    )
+}
+
+@Preview(name = "Schedule Content — Light", showBackground = true, widthDp = 412, heightDp = 892)
+@Composable
+fun ScheduleContentLightPreview() {
+    RadioMinimalTheme(darkTheme = false) { PreviewScheduleHost(SampleScheduleContentState) }
+}
+
+@Preview(
+    name = "Schedule Content — Dark",
+    showBackground = true,
+    widthDp = 412,
+    heightDp = 892,
+    uiMode = Configuration.UI_MODE_NIGHT_YES,
+)
+@Composable
+fun ScheduleContentDarkPreview() {
+    RadioMinimalTheme(darkTheme = true) { PreviewScheduleHost(SampleScheduleContentState) }
+}
+
+@Preview(name = "Schedule Content — 1.3x", showBackground = true, widthDp = 412, heightDp = 1040, fontScale = 1.3f)
+@Composable
+fun ScheduleContentLargeFontPreview() {
+    RadioMinimalTheme(darkTheme = false) { PreviewScheduleHost(SampleScheduleContentState) }
+}
+
+@Preview(name = "Schedule Empty — Light", showBackground = true, widthDp = 412, heightDp = 892)
+@Composable
+fun ScheduleEmptyLightPreview() {
+    RadioMinimalTheme(darkTheme = false) {
+        PreviewScheduleHost(
+            ScheduleUiState(
+                hasFeed = true,
+                dateLabel = "اليوم",
+                query = "برنامج غير موجود",
+                totalFilteredCount = 0,
+            ),
+        )
+    }
+}
+
+@Preview(name = "Schedule Loading — Light", showBackground = true, widthDp = 412, heightDp = 892)
+@Composable
+fun ScheduleLoadingLightPreview() {
+    RadioMinimalTheme(darkTheme = false) {
+        PreviewScheduleHost(ScheduleUiState(isLoading = true))
+    }
+}
+
+@Preview(
+    name = "Schedule Error — Dark",
+    showBackground = true,
+    widthDp = 412,
+    heightDp = 892,
+    uiMode = Configuration.UI_MODE_NIGHT_YES,
+)
+@Composable
+fun ScheduleErrorDarkPreview() {
+    RadioMinimalTheme(darkTheme = true) {
+        PreviewScheduleHost(
+            ScheduleUiState(
+                hasFeed = false,
+                errorMessage = "تعذّر الوصول إلى الخادم — تحقّق من الاتصال بالإنترنت.",
+            ),
+        )
+    }
+}
+
+@Preview(name = "Schedule Sheet — Light", showBackground = true, widthDp = 412)
+@Composable
+fun ScheduleSheetLightPreview() {
+    RadioMinimalTheme(darkTheme = false) {
+        AppSheetPreviewFrame(
+            title = SampleDhuhr.title,
+            subtitle = "${Ar.time(SampleDhuhr.hour, SampleDhuhr.minute)} · ${Ar.duration(SampleDhuhr.durationMin)}",
+        ) {
+            ScheduleItemSheetBody(
+                sheet = ScheduleSheetState(
+                    item = SampleDhuhr,
+                    existing = null,
+                    folderUri = "",
+                    folderLabel = "الموسيقى › إذاعة القرآن › تلاوة الظهيرة",
+                    folderOk = true,
+                    showFolderOptions = true,
+                    downloadingNow = false,
+                ),
+                onSaveSubscription = {},
+                onDownloadEpisodeNow = {},
+                onToggleFolderOptions = {},
+                onPickFolder = {},
+                onResetFolder = {},
+            )
+        }
+    }
+}

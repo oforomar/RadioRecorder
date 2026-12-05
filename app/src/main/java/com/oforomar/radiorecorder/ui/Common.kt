@@ -11,30 +11,15 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.materialIcon
 import androidx.compose.material.icons.materialPath
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledTonalIconButton
-import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TimePicker
@@ -52,18 +37,10 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalLayoutDirection
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextDirection
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
-import androidx.compose.ui.unit.dp
-import com.oforomar.radiorecorder.record.Folders
+import com.oforomar.radiorecorder.ui.theme.AppTheme
 import com.oforomar.radiorecorder.util.Ar
 
 /** Custom glyphs not in material-icons-core so runtime dependencies stay minimal. */
@@ -90,14 +67,6 @@ val FolderIcon: ImageVector by lazy {
             horizontalLineToRelative(-8f)
             lineToRelative(-2f, -2f)
             close()
-        }
-    }
-}
-
-val StopIcon: ImageVector by lazy {
-    materialIcon(name = "Filled.Stop") {
-        materialPath {
-            moveTo(6f, 6f); horizontalLineToRelative(12f); verticalLineToRelative(12f); horizontalLineTo(6f); close()
         }
     }
 }
@@ -200,53 +169,11 @@ val DownloadIcon: ImageVector by lazy {
     }
 }
 
-/** Shared emerald section label with comfortable Arabic rhythm. */
-@Composable
-fun SectionHeader(text: String, modifier: Modifier = Modifier) {
-    Text(
-        text = text,
-        style = MaterialTheme.typography.titleMedium,
-        color = MaterialTheme.colorScheme.primary,
-        modifier = modifier.padding(bottom = 8.dp),
-    )
-}
-
-/** Compact semantic status pill used across cards (live, added, partial, failed, etc.). */
-@Composable
-fun StatusPill(
-    text: String,
-    containerColor: Color,
-    contentColor: Color,
-    modifier: Modifier = Modifier,
-    leadingContent: (@Composable () -> Unit)? = null,
-) {
-    Surface(
-        color = containerColor,
-        contentColor = contentColor,
-        shape = RoundedCornerShape(999.dp),
-        modifier = modifier,
-    ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-        ) {
-            if (leadingContent != null) leadingContent()
-            Text(
-                text = text,
-                style = MaterialTheme.typography.labelMedium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-    }
-}
-
-/** Gently pulsing broadcast indicator dot for active live recordings. */
+/** Gently pulsing indicator dot for active server sync and live broadcast pills. */
 @Composable
 fun LivePulseDot(
-    color: Color = LocalRadioColors.current.liveRed,
-    size: Dp = 10.dp,
+    color: Color = AppTheme.colors.accent,
+    size: Dp = AppTheme.spacing.sm,
     modifier: Modifier = Modifier,
 ) {
     val transition = rememberInfiniteTransition(label = "live_pulse")
@@ -268,140 +195,6 @@ fun LivePulseDot(
     )
 }
 
-/** Accessible numeric stepper shared by EditorScreen and SettingsScreen. */
-@Composable
-fun MinuteStepper(
-    title: String,
-    valueText: String,
-    canDecrease: Boolean,
-    canIncrease: Boolean,
-    onDecrease: () -> Unit,
-    onIncrease: () -> Unit,
-    modifier: Modifier = Modifier,
-    subtitle: String? = null,
-) {
-    val haptics = LocalHapticFeedback.current
-    Column(modifier = modifier) {
-        SectionHeader(title)
-        Surface(
-            color = MaterialTheme.colorScheme.surfaceContainerLow,
-            shape = RoundedCornerShape(16.dp),
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-            ) {
-                FilledTonalIconButton(
-                    onClick = {
-                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        onDecrease()
-                    },
-                    enabled = canDecrease,
-                    modifier = Modifier.size(52.dp),
-                ) {
-                    Icon(MinusIcon, contentDescription = "إنقاص")
-                }
-                Text(
-                    text = valueText,
-                    style = MaterialTheme.typography.titleLarge.copy(fontFeatureSettings = "tnum"),
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.weight(1f),
-                )
-                FilledTonalIconButton(
-                    onClick = {
-                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        onIncrease()
-                    },
-                    enabled = canIncrease,
-                    modifier = Modifier.size(52.dp),
-                ) {
-                    Icon(Icons.Default.Add, contentDescription = "زيادة")
-                }
-            }
-        }
-        if (subtitle != null) {
-            Text(
-                text = subtitle,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(top = 6.dp),
-            )
-        }
-    }
-}
-
-/** Consistent SAF folder picker card shared by EditorScreen and SchedulePickerScreen. */
-@Composable
-fun FolderPickerField(
-    programTitle: String,
-    folderUri: String,
-    folderOk: Boolean,
-    onPickFolder: () -> Unit,
-    onResetFolder: () -> Unit,
-    modifier: Modifier = Modifier,
-    showHeader: Boolean = true,
-) {
-    val hasProblem = folderUri.isNotEmpty() && !folderOk
-    Column(modifier = modifier) {
-        if (showHeader) {
-            SectionHeader("مكان الحفظ")
-        }
-        Surface(
-            onClick = onPickFolder,
-            shape = RoundedCornerShape(16.dp),
-            color = if (hasProblem) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.surfaceContainerLow,
-            border = BorderStroke(
-                1.dp,
-                if (hasProblem) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.outlineVariant,
-            ),
-            modifier = Modifier.fillMaxWidth().heightIn(min = 60.dp),
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
-            ) {
-                Icon(
-                    FolderIcon,
-                    contentDescription = null,
-                    tint = if (hasProblem) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
-                )
-                Spacer(Modifier.width(12.dp))
-                Text(
-                    text = Folders.labelFor(programTitle, folderUri),
-                    style = MaterialTheme.typography.bodyLarge.merge(TextStyle(textDirection = TextDirection.Content)),
-                    color = if (hasProblem) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.weight(1f),
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    text = "تغيير",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = if (hasProblem) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
-                )
-            }
-        }
-        Text(
-            text = when {
-                folderUri.isEmpty() -> "المجلد الافتراضي. اضغط لاختيار مجلد آخر لهذا البرنامج."
-                !folderOk -> "هذا المجلد لم يعد متاحاً — اختر مجلداً آخر، وإلا ستُحفظ التسجيلات في المجلد الافتراضي."
-                else -> "تُحفظ تسجيلات هذا البرنامج مباشرة في هذا المجلد."
-            },
-            style = MaterialTheme.typography.bodySmall,
-            color = if (hasProblem) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(top = 6.dp),
-        )
-        if (folderUri.isNotEmpty()) {
-            TextButton(onClick = onResetFolder) {
-                Text("الرجوع إلى المجلد الافتراضي")
-            }
-        }
-    }
-}
-
 /** A clock-face time picker in a dialog. The dial is kept left-to-right so numbers sit where people expect. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -415,7 +208,8 @@ fun TimePickerDialog(
     val state = rememberTimePickerState(initialHour = hour, initialMinute = minute, is24Hour = false)
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(title, style = MaterialTheme.typography.titleLarge) },
+        containerColor = AppTheme.colors.surfaceHigh,
+        title = { Text(title, style = AppTheme.type.sectionTitle) },
         text = {
             CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                 Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {

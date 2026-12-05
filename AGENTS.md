@@ -6,9 +6,9 @@ Guide for AI agents and contributors working on **مسجّل إذاعة القر
 
 - **Server (`server/`):** Go `1.23+`, pure-Go SQLite (`modernc.org/sqlite`), Caddy (automatic Let's Encrypt HTTPS), `systemd`.
 - **Android Client (`app/`):** Android (`minSdk = 29`, `targetSdk = 35`, `compileSdk = 35`), Kotlin `2.1.0`, AGP `8.7.3`, JDK `17`.
-- **UI:** Jetpack Compose (Material 3, Compose BOM `2024.12.01`), strictly Arabic (`ar-EG`), RTL.
+- **UI:** Jetpack Compose (Material 3, Compose BOM `2025.05.01`, `dynamicColor = false`), strictly Arabic (`ar-EG`), RTL. See `DESIGN.md` for tokens, wrappers, and visual rules.
 - **Runtime dependencies:** Compose, `activity-compose`, `core-ktx`, `work-runtime-ktx`, `kotlinx-coroutines-android`, `okhttp3`. Keep runtime dependencies minimal—do **not** add DI frameworks (Hilt/Koin), Room, or Retrofit unless explicitly requested.
-- **Test dependencies (JVM only):** JUnit 4, `org.json:json`, OkHttp `mockwebserver`, `kotlinx-coroutines-test`.
+- **Test dependencies (JVM only):** JUnit 4, `org.json:json`, OkHttp `mockwebserver`, `kotlinx-coroutines-test`, Compose UI test, Robolectric, and Roborazzi (`verifyRoborazziDebug` / `recordRoborazziDebug`).
 
 ## Fast Verification Commands
 
@@ -19,10 +19,10 @@ Run these before concluding any code change:
 cd server && go test -v ./... && go build ./cmd/radiorecorder
 
 # Android (Linux / macOS / CI)
-./gradlew --no-daemon testDebugUnitTest lintDebug assembleDebug
+./gradlew --no-daemon testDebugUnitTest verifyRoborazziDebug lintDebug assembleDebug
 
 # Android (Windows PowerShell)
-.\gradlew.bat --no-daemon testDebugUnitTest lintDebug assembleDebug
+.\gradlew.bat --no-daemon testDebugUnitTest verifyRoborazziDebug lintDebug assembleDebug
 ```
 
 Local Android prerequisites: JDK 17 (`JAVA_HOME`) and Android SDK 35 (`ANDROID_HOME` or `local.properties` with `sdk.dir=...`).
@@ -55,13 +55,15 @@ Local Android prerequisites: JDK 17 (`JAVA_HOME`) and Android SDK 35 (`ANDROID_H
 | `data/ProgramActions.kt` | Orchestrates program/recording/settings mutations across `Repo`, `SyncScheduler`, and `Folders`. |
 | `record/MediaFiles.kt` | SAF custom folders (`Folders`), MediaStore `Music/إذاعة القرآن/<program>/` fallback, and ID3v2.3 tag helper (`Id3`). |
 | `record/Notifier.kt` | Notification channels and download-complete / error notifications. |
-| `ui/MainActivity.kt` | Single-activity Compose host with `rememberSaveable` `Screen` navigation and `PlayerViewModel`. |
-| `ui/HomeScreen.kt` | Subscribed programs list, live sync banner, token setup prompt, off-main-thread SAF checks, server status test dialog. |
-| `ui/SchedulePickerScreen.kt` | Searchable schedule & 30-day archive picker with date switcher, subscribe + immediate episode download. |
-| `ui/EditorScreen.kt` | Add/edit custom-time program (name, time, duration, weekdays, SAF folder). |
-| `ui/RecordingsScreen.kt` | Local downloaded recordings (player, share, delete) + available server episodes with one-tap download. |
-| `ui/SettingsScreen.kt` | Server URL, Bearer API token + connection test, Wi-Fi-only auto-download toggle, lead/trail padding minutes. |
-| `ui/Common.kt`, `ui/Theme.kt` | Shared Compose widgets (`TimePickerDialog`, `Player`, etc.) and Material 3 theme. |
+| `ui/MainActivity.kt` | Single-activity Compose host with `RadioMinimalTheme`, saveable back-stack `Screen` navigation, spring transitions, and `ViewModel` wiring. |
+| `ui/theme/` | Material 3 Minimal design tokens (`Tokens.kt`), 5-level Arabic typography (`Type.kt`), `RadioMinimalTheme` (`Theme.kt`), and `DesignSystemPreview.kt`. |
+| `ui/components/` | 8 core token-bound wrappers (`AppScaffold`, `AppTopBar`, `AppButton`, `AppCard`, `AppListRow`, `AppSheet`, `AppTextField`, `AppEmptyState`). |
+| `ui/screens/home/` | Stateless `HomeScreen`, `HomeUiState`, `HomeViewModel`, and 4-state previews (subscribed programs, sync banner, token setup, server status). |
+| `ui/screens/schedule/` | Stateless `ScheduleScreen`, `ScheduleUiState`, `ScheduleViewModel`, and previews (30-day archive picker, period groups, subscribe/download sheet). |
+| `ui/screens/recordings/` | Stateless `RecordingsScreen`, `RecordingsUiState`, `RecordingsViewModel`, and previews (local episodes, docked `NowPlayingBar`, server downloads). |
+| `ui/screens/editor/` | Stateless `EditorScreen`, `EditorUiState`, `EditorViewModel`, and previews (custom program time, duration, weekdays, SAF folder). |
+| `ui/screens/settings/` | Stateless `SettingsScreen`, `SettingsUiState`, `SettingsViewModel`, and previews (server URL, Bearer token test, Wi-Fi toggle, lead/trail padding). |
+| `ui/Common.kt` | Shared custom Compose vector icons, `LivePulseDot`, `TimePickerDialog`, `Player` (±15s skip & speed), `shareAudio`, and `clock`. |
 | `util/Ar.kt` | Arabic (Egypt) formatting with Arabic-Indic digits (`٠١٢٣٤٥٦٧٨٩`) and Saturday-first week order. |
 
 ## Non-Negotiable Invariants

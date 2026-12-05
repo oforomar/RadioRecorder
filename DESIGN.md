@@ -1,107 +1,80 @@
 # DESIGN.md — مسجّل إذاعة القرآن (RadioRecorder)
 
-Design system tokens, color roles, Arabic typography rules, shapes, motion, and shared components for the RadioRecorder Android app.
+Design system tokens, color roles, Arabic typography rules, components, architecture, and visual QA workflow for the RadioRecorder Android app (**Material 3 Minimal** with warm Cairo radio soul).
 
 ## Visual Direction
-**Cairo Broadcast Heirloom**: warm parchment paper in Light mode, warm olive-charcoal in Dark mode, anchored by deep **Cairo Emerald** (`#0F5B4A`) and **Brass Gold** (`#8A6D1F`), with dedicated **Broadcast Crimson/Terracotta** reserved exclusively for live on-air recording states. Zero default purple Material tokens.
+**Cairo Minimal**: Apple-like restraint with native Android Material 3 behavior and the warm broadcast soul of **إذاعة القرآن الكريم من القاهرة (98.2 FM)**.
+- **90% neutral surfaces**, **1 single accent** (Cairo Emerald), and **2 semantic colors** (`success`, `error`).
+- **Tonal contrast + whitespace, zero card borders**: Separate groups with consistent `4dp`/`8dp` spacing tokens and 4 warm neutral surface steps (`background`, `surfaceLow`, `surface`, `surfaceHigh`).
+- **Single sans-serif font family**: `IBM Plex Sans Arabic` across the entire app, with a disciplined 5-level scale and tabular numerals (`tnum`) on times, durations, counts, and dates.
+- **Physical motion & feedback**: Spring physics (`AppMotion`) and `LocalHapticFeedback` on buttons, toggles, pills, and sheets.
 
 ---
 
-## Color Roles
+## Color Tokens (`ui/theme/Tokens.kt`)
 
-### Light Mode (`Light` in `ui/Theme.kt`)
-| Role | Hex | Usage |
+### Light Mode (Warm Cairo Parchment — `LightAppColors`)
+| Token | Hex | Role |
 |---|---|---|
-| `primary` | `#0F5B4A` | Brand accent, active program times, primary CTAs, `"مضاف"` checkmarks |
-| `onPrimary` | `#FFFFFF` | Text/icons on primary |
-| `primaryContainer` | `#D4EDE4` | Added schedule rows, active tonal highlights, selected chips |
-| `onPrimaryContainer` | `#04261E` | Text/icons on `primaryContainer` |
-| `secondary` | `#8A6D1F` | Brass gold accent, `"على الهواء الآن"` highlights, partial-recording notes |
-| `onSecondary` | `#FFFFFF` | Text/icons on secondary |
-| `secondaryContainer` | `#F6E9C4` | Server token setup card (`TokenSetupCard`), subtle gold badges |
-| `onSecondaryContainer` | `#2D2100` | Text/icons on `secondaryContainer` |
-| `background` / `surface` | `#FBF8F1` | Warm parchment canvas |
-| `onSurface` | `#1A1D19` | Primary text (≥ 14:1 contrast on canvas) |
-| `onSurfaceVariant` | `#4A4F46` | Secondary metadata (≥ 7.5:1 contrast on canvas) |
-| `surfaceContainerLowest` | `#FFFFFF` | Elevated focal cards |
-| `surfaceContainerLow` | `#F6F2E8` | Schedule list cards, quiet recessed cards |
-| `surfaceContainer` | `#EFEAE0` | Bottom bars, docked player, paused program cards |
-| `surfaceContainerHigh` | `#FFFFFF` | Active program cards, recording cards |
-| `surfaceContainerHighest` | `#E6E0D3` | Input fills, divider badges |
-| `outline` | `#7A7F74` | Input borders |
-| `outlineVariant` | `#D8D3C5` | Hairline 1dp card borders & section dividers |
-| `error` / `errorContainer` | `#B3261E` / `#FDE8E6` | Failed recordings, broken SAF folders, validation errors |
+| `background` | `#F6F3EB` | Canvas background (Level 0) |
+| `surfaceLow` | `#EEEAE0` | Recessed inputs, unselected pills, subtle banners (Level 1) |
+| `surface` | `#FFFFFF` | Standard cards & groups lifted tonally off canvas (Level 2) |
+| `surfaceHigh` | `#FCFBF7` | Floating bars, docked player, bottom sheets, dialogs (Level 3) |
+| `textPrimary` | `#171A17` | Primary text (≥ 15:1 contrast) |
+| `textSecondary` | `#595F56` | Secondary metadata (≥ 6:1 contrast) |
+| `textTertiary` | `#7D837A` | Captions, placeholders, disabled glyphs |
+| `accent` / `onAccent` | `#0E5A49` / `#FFFFFF` | Cairo Emerald — single primary CTA per screen & active states |
+| `accentSoft` / `onAccentSoft` | `#DCEEE7` / `#07362B` | Secondary buttons, selected chips, active recording/schedule rows |
+| `success` / `successSoft` | `#1A6B47` / `#DFEFE6` | Live broadcast / healthy server status |
+| `error` / `errorSoft` | `#B83227` / `#FAE8E6` | Validation errors, failed downloads, unavailable SAF folders |
 
-### Dark Mode (`Dark` in `ui/Theme.kt`) — Composed, Never Inverted
-| Role | Hex | Usage |
+### Dark Mode (Warm Olive-Charcoal — `DarkAppColors`)
+| Token | Hex | Role |
 |---|---|---|
-| `primary` | `#7FD4BC` | Active times, CTAs, added confirmations |
-| `onPrimary` | `#00382C` | Text/icons on dark primary |
-| `primaryContainer` | `#12483B` | Added schedule rows, selected tonal surfaces |
-| `onPrimaryContainer` | `#D4EDE4` | Text/icons on dark `primaryContainer` |
-| `secondary` | `#E5C97B` | Brass highlights & partial notices |
-| `onSecondary` | `#3B2D00` | Text/icons on dark secondary |
-| `secondaryContainer` | `#4A3A10` | Server token setup card in Dark Mode |
-| `onSecondaryContainer` | `#F6E9C4` | Text/icons on dark `secondaryContainer` |
-| `background` / `surface` | `#111412` | Deep warm charcoal canvas |
-| `onSurface` | `#E6E6DF` | Primary text |
-| `onSurfaceVariant` | `#B4B8AE` | Secondary metadata |
-| `surfaceContainerLow` | `#171B18` | Schedule list cards |
-| `surfaceContainer` | `#1D221E` | Bottom bars, docked player, paused cards |
-| `surfaceContainerHigh` | `#232925` | Active program & recording cards |
-| `surfaceContainerHighest` | `#2D342F` | Recessed chips & wells |
-| `outline` | `#848A80` | Input borders |
-| `outlineVariant` | `#333A34` | Hairline 1dp borders & dividers |
-| `error` / `errorContainer` | `#F2B8B5` / `#4A1A18` | Failed recordings & validation errors |
-
-### Extended Semantic Roles (`LocalRadioColors`)
-| Role | Light | Dark | Usage |
-|---|---|---|---|
-| `liveRed` | `#C62828` | `#EF5350` | Live pulsing dot, Stop Recording button background, live progress track |
-| `onLiveRed` | `#FFFFFF` | `#FFFFFF` | High-contrast white label/icon on Stop Recording button (always ≥ 4.5:1) |
-| `liveSurface` | `#FDF2F1` | `#2B1818` | Soft broadcast-crimson tint for currently recording card (distinct from `errorContainer`) |
-| `onLiveSurface` | `#4E1212` | `#FCDADA` | Live status text on `liveSurface` |
-| `liveBorder` | `#E5A49E` | `#7A3533` | 1.5dp border framing a live recording card |
+| `background` | `#101311` | Canvas background (Level 0) |
+| `surfaceLow` | `#171B18` | Recessed inputs, unselected pills, subtle banners (Level 1) |
+| `surface` | `#1D221E` | Standard cards & groups (Level 2) |
+| `surfaceHigh` | `#252B26` | Floating bars, docked player, bottom sheets, dialogs (Level 3) |
+| `textPrimary` | `#ECEBE4` | Primary text (≥ 14:1 contrast) |
+| `textSecondary` | `#A7AEA4` | Secondary metadata (≥ 7:1 contrast) |
+| `textTertiary` | `#777E75` | Captions, placeholders, disabled glyphs |
+| `accent` / `onAccent` | `#76CEB5` / `#043227` | Luminous soft Cairo Emerald |
+| `accentSoft` / `onAccentSoft` | `#173A30` / `#CDEEE4` | Secondary buttons, selected chips, active highlights |
+| `success` / `successSoft` | `#78D0A3` / `#163525` | Live broadcast / healthy server status |
+| `error` / `errorSoft` | `#F08A82` / `#3A1B19` | Validation errors, failed downloads, unavailable SAF folders |
 
 ---
 
-## Typography (`BigType` in `ui/Theme.kt`)
-- **Families**: Bundled Arabic UI sans-serif (`IBM Plex Sans Arabic` / fallback clean sans-serif) for all interface controls, paired with a display serif (`Amiri`) used sparingly for the app masthead and empty-state hero.
-- **Hierarchy** (clear step ratios — never flat):
-  - `displaySmall`: `36sp` / `44sp` line-height, Bold, `fontFeatureSettings = "tnum"` — program clock times
-  - `headlineSmall`: `24sp` / `34sp` line-height, Bold — screen hero & empty state headings
-  - `titleLarge`: `22sp` / `32sp` line-height, Bold — top app bar & card program names
-  - `titleMedium`: `18sp` / `26sp` line-height, SemiBold — section headers & schedule row titles
-  - `titleSmall`: `15sp` / `22sp` line-height, SemiBold — period headers & compact subtitles
-  - `bodyLarge`: `17sp` / `26sp` line-height, Normal — primary descriptions & next-recording status
-  - `bodyMedium`: `15sp` / `23sp` line-height, Normal — secondary metadata & explanations
-  - `bodySmall`: `14sp` / `20sp` line-height, Normal — captions, file sizes, timestamps (`tnum` when numeric)
-  - `labelLarge`: `16sp` / `22sp` line-height, SemiBold — primary buttons & FAB
-  - `labelMedium`: `13sp` / `18sp` line-height, SemiBold — status pills & filter chips
+## Typography (`ui/theme/Type.kt`)
+- **Family:** `IBM Plex Sans Arabic` (`Regular`, `Medium`, `SemiBold`, `Bold`), strictly RTL (`ar-EG`).
+- **5-Level Scale (`AppTheme.type`):**
+  1. `screenTitle`: `26sp` / `36sp`, Bold — screen headings, empty-state titles, and broadcast clock times (`tabular()`)
+  2. `sectionTitle`: `18sp` / `26sp`, SemiBold — section titles, card titles, top bar titles
+  3. `body`: `16sp` / `25sp`, Normal (`semibold()` for button labels) — primary readable copy
+  4. `secondary`: `14sp` / `21sp`, Normal — metadata, dates, durations, subtitles
+  5. `caption`: `12sp` / `18sp`, Medium — badges, pills, helper copy, timer labels
+- **Helpers:** `.tabular()` (`fontFeatureSettings = "tnum"`), `.medium()`, `.semibold()`.
 
 ---
 
-## Shapes, Surfaces & Spacing
-- **Shapes (`RadioShapes`)**: `small = 10.dp`, `medium = 16.dp`, `large = 20.dp`, `extraLarge = 28.dp`.
-- **Large interactive triggers** (time picker card, folder picker card): `RoundedCornerShape(16.dp)` tonal surface with `1.dp` `outlineVariant` border — never stretched `CircleShape` pills.
-- **Cards**: `16.dp` radius with `1.dp` `outlineVariant` border (`0.dp` shadow on tonal surface step) so cards read crisply in both Light and Dark modes.
-- **Touch targets**: Minimum `48.dp` on all controls; `52–56.dp` on primary action buttons and playback controls.
-- **Insets**: Every `bottomBar` and bottom sheet applies `.navigationBarsPadding()`, and form screens apply `.imePadding()`.
+## Spacing, Radii & Motion (`ui/theme/Tokens.kt`)
+- **Spacing (`AppTheme.spacing`):** `xs = 4dp`, `sm = 8dp`, `md = 12dp`, `lg = 16dp`, `xl = 24dp`, `xxl = 32dp`.
+- **Corner Radii (`AppTheme.radius`):** `sm = 8dp`, `md = 12dp`, `lg = 16dp`, `xl = 24dp`, `pill = 999dp`.
+- **Sizes (`AppTheme.sizes`):** `minTouchTarget = 48dp`, `buttonHeight = 52dp`, `primaryButtonHeight = 56dp`.
+- **Motion (`AppMotion`):** `standardSpring()`, `snappySpring()`, `slideSpring()` + `LocalHapticFeedback`.
 
 ---
 
-## Motion & Feedback
-- **Screen transitions**: RTL-aware `AnimatedContent` slide + fade in `MainActivity.kt` (forward pushes from left/end, back pops to left/end in RTL).
-- **Live indicator**: Gentle breathing dot (`rememberInfiniteTransition`) + `LinearProgressIndicator` on active server sync banners and live `"على الهواء الآن"` schedule pills.
-- **State reveals**: `animateContentSize()` for expanding day-of-week chips, optional folder pickers, and sync banners; `Modifier.animateItem()` in `LazyColumn`.
-- **Haptics**: Light `HapticFeedbackType.TextHandleMove` feedback on stepper adjustments and switch toggles.
+## UI Folder Architecture
+- `ui/theme/`: `Tokens.kt`, `Type.kt`, `Theme.kt` (`RadioMinimalTheme`, `dynamicColor = false`), `DesignSystemPreview.kt`.
+- `ui/components/`: 8 core wrappers — `AppScaffold` (+ `AppFloatingBar`), `AppTopBar` (+ `AppTopBarAction`), `AppButton`, `AppCard`, `AppListRow` (+ `AppBadge`), `AppSheet`, `AppTextField`, `AppEmptyState`.
+- `ui/screens/{home,schedule,recordings,editor,settings}/`: Each feature is split into `<Feature>UiState.kt`, `<Feature>ViewModel.kt`, stateless `<Feature>Screen.kt` (+ thin `<Feature>Route`), and `<Feature>Preview.kt` (Light, Dark, `1.3x` font scale across `Loading`, `Empty`, `Content`, `Error`).
 
----
-
-## Shared Components (`ui/Common.kt`)
-- `FolderPickerField` — single consistent SAF folder selector shared by `EditorScreen` and `SchedulePickerScreen`.
-- `MinuteStepper` — accessible `−` / `+` numeric stepper with disabled bounds and semantics, shared by `EditorScreen` and `SettingsScreen`.
-- `StatusPill` — compact rounded semantic badge (`على الهواء الآن`, `مضاف`, `ناقص`, `أُوقف يدوياً`, `فشل`, `خطوة مطلوبة`).
-- `LivePulseDot` — gently pulsing broadcast/sync indicator dot.
-- `SectionHeader` — consistent emerald/muted section heading with comfortable top/bottom rhythm.
-- `DownloadIcon`, `RadioIcon`, `ClockIcon`, `RewindIcon`, `ForwardIcon` — custom Compose `ImageVector` glyphs keeping runtime dependencies minimal.
+## Non-Negotiable UI Rules & Visual QA
+1. **No hardcoded values in screens:** Always read colors, spacing, radii, sizes, and typography from `AppTheme.*`.
+2. **Use wrappers first:** Assemble screens from `ui/components/` instead of raw Material 3 primitives.
+3. **One primary action per screen:** Never place more than one filled primary accent button on the same screen.
+4. **Screenshot regression tests (Roborazzi):**
+   - Verify baselines: `./gradlew --no-daemon verifyRoborazziDebug`
+   - Update baselines for intentional visual changes: `./gradlew --no-daemon recordRoborazziDebug`
+   - Inspect rendered PNGs in `app/src/test/snapshots/` across Light, Dark, and `1.3x` font scale.

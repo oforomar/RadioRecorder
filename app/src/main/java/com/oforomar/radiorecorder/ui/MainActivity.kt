@@ -10,7 +10,6 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
@@ -34,6 +33,18 @@ import com.oforomar.radiorecorder.data.Repo
 import com.oforomar.radiorecorder.data.ScheduleSync
 import com.oforomar.radiorecorder.record.Notifier
 import com.oforomar.radiorecorder.sync.SyncScheduler
+import com.oforomar.radiorecorder.ui.screens.editor.EditorRoute
+import com.oforomar.radiorecorder.ui.screens.editor.EditorViewModel
+import com.oforomar.radiorecorder.ui.screens.home.HomeRoute
+import com.oforomar.radiorecorder.ui.screens.home.HomeViewModel
+import com.oforomar.radiorecorder.ui.screens.recordings.RecordingsRoute
+import com.oforomar.radiorecorder.ui.screens.recordings.RecordingsViewModel
+import com.oforomar.radiorecorder.ui.screens.schedule.ScheduleRoute
+import com.oforomar.radiorecorder.ui.screens.schedule.ScheduleViewModel
+import com.oforomar.radiorecorder.ui.screens.settings.SettingsRoute
+import com.oforomar.radiorecorder.ui.screens.settings.SettingsViewModel
+import com.oforomar.radiorecorder.ui.theme.AppMotion
+import com.oforomar.radiorecorder.ui.theme.RadioMinimalTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 
@@ -101,6 +112,11 @@ class MainActivity : ComponentActivity() {
     private val openProgram = mutableStateOf<Long?>(null)
     private val resumeTick = mutableIntStateOf(0)
     private val playerVm by lazy { ViewModelProvider(this)[PlayerViewModel::class.java] }
+    private val homeVm by lazy { ViewModelProvider(this)[HomeViewModel::class.java] }
+    private val scheduleVm by lazy { ViewModelProvider(this)[ScheduleViewModel::class.java] }
+    private val recordingsVm by lazy { ViewModelProvider(this)[RecordingsViewModel::class.java] }
+    private val editorVm by lazy { ViewModelProvider(this)[EditorViewModel::class.java] }
+    private val settingsVm by lazy { ViewModelProvider(this)[SettingsViewModel::class.java] }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -116,11 +132,16 @@ class MainActivity : ComponentActivity() {
                 )
                 onDispose {}
             }
-            RadioTheme(darkTheme = darkTheme) {
+            RadioMinimalTheme(darkTheme = darkTheme, dynamicColor = false) {
                 AppRoot(
                     openProgram = openProgram,
                     resumeTick = resumeTick.intValue,
                     player = playerVm.player,
+                    homeViewModel = homeVm,
+                    scheduleViewModel = scheduleVm,
+                    recordingsViewModel = recordingsVm,
+                    editorViewModel = editorVm,
+                    settingsViewModel = settingsVm,
                 )
             }
         }
@@ -147,7 +168,16 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-private fun AppRoot(openProgram: MutableState<Long?>, resumeTick: Int, player: Player) {
+private fun AppRoot(
+    openProgram: MutableState<Long?>,
+    resumeTick: Int,
+    player: Player,
+    homeViewModel: HomeViewModel,
+    scheduleViewModel: ScheduleViewModel,
+    recordingsViewModel: RecordingsViewModel,
+    editorViewModel: EditorViewModel,
+    settingsViewModel: SettingsViewModel,
+) {
     var backStack by rememberSaveable(stateSaver = BackStackSaver) { mutableStateOf(listOf<Screen>(Screen.Home)) }
     val currentScreen = backStack.lastOrNull() ?: Screen.Home
     var lastDepth by rememberSaveable { mutableIntStateOf(1) }
@@ -187,35 +217,42 @@ private fun AppRoot(openProgram: MutableState<Long?>, resumeTick: Int, player: P
             // RTL direction: pushing enters from left (-x), popping enters from right (+x).
             val enterOffset: (Int) -> Int = { width -> if (forward) -width / 6 else width / 6 }
             val exitOffset: (Int) -> Int = { width -> if (forward) width / 8 else -width / 8 }
-            (slideInHorizontally(tween(220), enterOffset) + fadeIn(tween(200)))
-                .togetherWith(slideOutHorizontally(tween(200), exitOffset) + fadeOut(tween(160)))
+            (slideInHorizontally(AppMotion.slideSpring(), enterOffset) + fadeIn(AppMotion.standardSpring()))
+                .togetherWith(slideOutHorizontally(AppMotion.slideSpring(), exitOffset) + fadeOut(AppMotion.standardSpring()))
         },
         label = "screen_transition",
     ) { screen ->
         when (screen) {
-            Screen.Home -> HomeScreen(
+            Screen.Home -> HomeRoute(
+                viewModel = homeViewModel,
                 resumeTick = resumeTick,
                 onAdd = { navigate(Screen.PickSchedule) },
                 onEdit = { navigate(Screen.Edit(it)) },
                 onRecordings = { navigate(Screen.Recordings(it)) },
                 onSettings = { navigate(Screen.Settings) },
             )
-            Screen.PickSchedule -> SchedulePickerScreen(
+            Screen.PickSchedule -> ScheduleRoute(
+                viewModel = scheduleViewModel,
                 onBack = { goBack() },
                 onDone = { returnHome() },
                 onCustomTime = { navigate(Screen.Edit(null)) },
             )
-            is Screen.Edit -> EditorScreen(
+            is Screen.Edit -> EditorRoute(
                 programId = screen.programId,
+                viewModel = editorViewModel,
                 onBack = { goBack() },
                 onSaved = { returnHome() },
             )
-            is Screen.Recordings -> RecordingsScreen(
+            is Screen.Recordings -> RecordingsRoute(
                 programId = screen.programId,
+                viewModel = recordingsViewModel,
                 player = player,
                 onBack = { goBack() },
             )
-            Screen.Settings -> SettingsScreen(onBack = { goBack() })
+            Screen.Settings -> SettingsRoute(
+                viewModel = settingsViewModel,
+                onBack = { goBack() },
+            )
         }
     }
 }
