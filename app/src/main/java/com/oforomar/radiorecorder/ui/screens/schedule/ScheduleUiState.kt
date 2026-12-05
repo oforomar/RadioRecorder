@@ -55,6 +55,22 @@ internal fun formatArchiveDateChip(isoDate: String, todayCairo: LocalDate): Stri
     }
 }
 
+/** Normalizes Arabic text for forgiving search (strips diacritics/tatweel, unifies hamza/alef/taa-marbuta/yaa). */
+internal fun normalizeArabicSearch(input: String): String {
+    val sb = StringBuilder(input.length)
+    for (ch in input.trim().lowercase()) {
+        when (ch) {
+            '\u0640', in '\u064B'..'\u065F', '\u0670' -> continue // tatweel & harakat
+            'أ', 'إ', 'آ', 'ٱ' -> sb.append('ا')
+            'ة' -> sb.append('ه')
+            'ى', 'ئ' -> sb.append('ي')
+            'ؤ' -> sb.append('و')
+            else -> sb.append(ch)
+        }
+    }
+    return sb.toString()
+}
+
 @Immutable
 data class ArchiveDateOption(
     val isoDate: String,

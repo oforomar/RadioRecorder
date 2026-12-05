@@ -146,7 +146,9 @@ fun SettingsScreen(
                             label = "رابط الخادم",
                             ltr = true,
                             isError = state.urlError,
-                            supportingText = if (state.urlError) "أدخل رابطاً صحيحاً يبدأ بـ https:// أو http://" else null,
+                            supportingText = if (state.urlError) {
+                                "أدخل رابطاً صحيحاً يبدأ بـ \u2066https://\u2069 أو \u2066http://\u2069"
+                            } else null,
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
                         )
                         if (state.canResetUrl) {

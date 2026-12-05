@@ -88,11 +88,11 @@ class ScheduleViewModel(application: Application) : AndroidViewModel(application
             (effectiveDate.isBlank() && feed?.date == todayCairo.toString())
 
         val rawList = feed?.programs.orEmpty()
-        val trimmed = q.trim()
-        val filtered = if (trimmed.isEmpty()) {
+        val normalizedQuery = normalizeArabicSearch(q)
+        val filtered = if (normalizedQuery.isEmpty()) {
             rawList
         } else {
-            rawList.filter { it.title.contains(trimmed, ignoreCase = true) }
+            rawList.filter { normalizeArabicSearch(it.title).contains(normalizedQuery) }
         }
 
         val rows = filtered.map { item ->
@@ -104,7 +104,7 @@ class ScheduleViewModel(application: Application) : AndroidViewModel(application
             )
         }
 
-        val groups = if (trimmed.isNotEmpty()) {
+        val groups = if (normalizedQuery.isNotEmpty()) {
             emptyList()
         } else {
             val rowByKey = rows.associateBy { it.key }

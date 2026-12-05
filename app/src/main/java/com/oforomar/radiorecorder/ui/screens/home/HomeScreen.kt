@@ -305,11 +305,13 @@ fun HomeScreen(
                 )
             }
 
-            item(key = "server_check") {
-                ServerCheckRow(
-                    checking = state.checkingServer,
-                    onTest = onTestServer,
-                )
+            if (!state.needsToken) {
+                item(key = "server_check") {
+                    ServerCheckRow(
+                        checking = state.checkingServer,
+                        onTest = onTestServer,
+                    )
+                }
             }
         }
     }

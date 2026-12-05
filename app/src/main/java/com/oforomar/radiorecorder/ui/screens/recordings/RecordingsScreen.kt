@@ -492,12 +492,12 @@ private fun LocalRecordingCard(
                     )
                     RecStatus.PARTIAL -> AppBadge(
                         text = "ناقص · انقطع ${Ar.minutes(maxOf(1, r.gapSec / 60))}",
-                        containerColor = c.surfaceLow,
+                        containerColor = if (isCurrent) c.surface else c.surfaceLow,
                         contentColor = c.textSecondary,
                     )
                     RecStatus.STOPPED -> AppBadge(
                         text = "أُوقف يدوياً",
-                        containerColor = c.surfaceLow,
+                        containerColor = if (isCurrent) c.surface else c.surfaceLow,
                         contentColor = c.textSecondary,
                     )
                     RecStatus.OK -> Unit
@@ -658,12 +658,22 @@ private fun DockedNowPlayingBar(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier.fillMaxWidth().padding(top = s.xs),
                 ) {
-                    AppButton(
-                        text = "${Ar.num(15)} ث",
-                        onClick = { onSkipBy(-15_000) },
-                        variant = AppButtonVariant.Text,
-                        icon = RewindIcon,
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(s.xs),
+                        modifier = Modifier
+                            .clip(r.mdShape)
+                            .clickable {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onSkipBy(-15_000)
+                            }
+                            .heightIn(min = sz.minTouchTarget)
+                            .padding(horizontal = s.md)
+                            .semantics { contentDescription = "ترجيع ١٥ ثانية" },
+                    ) {
+                        Icon(RewindIcon, contentDescription = null, tint = c.accent, modifier = Modifier.size(sz.iconSm))
+                        Text("${Ar.num(15)} ث", style = t.body.semibold().tabular(), color = c.accent)
+                    }
 
                     Box(
                         contentAlignment = Alignment.Center,
@@ -686,12 +696,22 @@ private fun DockedNowPlayingBar(
                         )
                     }
 
-                    AppButton(
-                        text = "${Ar.num(15)} ث",
-                        onClick = { onSkipBy(15_000) },
-                        variant = AppButtonVariant.Text,
-                        icon = ForwardIcon,
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(s.xs),
+                        modifier = Modifier
+                            .clip(r.mdShape)
+                            .clickable {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onSkipBy(15_000)
+                            }
+                            .heightIn(min = sz.minTouchTarget)
+                            .padding(horizontal = s.md)
+                            .semantics { contentDescription = "تقديم ١٥ ثانية" },
+                    ) {
+                        Text("${Ar.num(15)} ث", style = t.body.semibold().tabular(), color = c.accent)
+                        Icon(ForwardIcon, contentDescription = null, tint = c.accent, modifier = Modifier.size(sz.iconSm))
+                    }
                 }
             }
         }

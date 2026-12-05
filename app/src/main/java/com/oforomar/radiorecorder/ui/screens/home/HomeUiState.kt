@@ -3,6 +3,7 @@ package com.oforomar.radiorecorder.ui.screens.home
 import androidx.compose.runtime.Immutable
 import com.oforomar.radiorecorder.model.Program
 import com.oforomar.radiorecorder.model.ServerStatus
+import java.time.LocalDate
 
 @Immutable
 data class HomeProgramItem(
@@ -50,3 +51,10 @@ internal fun sortProgramsForHome(programs: List<Program>): List<Program> =
             { it.id },
         ),
     )
+
+/** Distilled status copy for Home cards (omits broadcast time already shown in the time pill). */
+internal fun formatHomeCardStatus(program: Program, today: LocalDate): String = when {
+    !program.enabled -> "التحميل التلقائي متوقف"
+    program.isSkippedOn(today) && program.runsOn(today.dayOfWeek) -> "لا يُذاع اليوم · تحميل تلقائي من الخادم"
+    else -> "تحميل تلقائي من الخادم"
+}

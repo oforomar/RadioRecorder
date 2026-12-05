@@ -205,7 +205,13 @@ private fun AppRoot(
         }
     }
     LaunchedEffect(currentScreen) {
-        if (currentScreen !is Screen.Recordings) player.release()
+        if (currentScreen !is Screen.Recordings) {
+            player.release()
+            recordingsViewModel.onLeave()
+        }
+        if (currentScreen !is Screen.Edit) {
+            editorViewModel.onExit()
+        }
     }
     BackHandler(enabled = backStack.size > 1) { goBack() }
 

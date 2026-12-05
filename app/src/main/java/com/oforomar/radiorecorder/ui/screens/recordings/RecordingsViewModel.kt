@@ -95,6 +95,10 @@ class RecordingsViewModel(application: Application) : AndroidViewModel(applicati
         refreshRemote()
     }
 
+    fun onLeave() {
+        currentProgramId.value = null
+    }
+
     fun refreshRemote() {
         val programId = currentProgramId.value ?: return
         val program = Repo.programs.value.firstOrNull { it.id == programId } ?: return

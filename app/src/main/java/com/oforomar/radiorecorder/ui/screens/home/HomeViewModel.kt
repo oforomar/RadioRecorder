@@ -63,7 +63,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         val ordered = sortProgramsForHome(programs).map { program ->
             HomeProgramItem(
                 program = program,
-                statusLabel = ProgramActions.formatProgramStatusLabel(program, today),
+                statusLabel = formatHomeCardStatus(program, today),
                 recordingCount = recordingCounts[program.id] ?: 0,
                 folderProblem = program.id in extras.folderProblems,
             )

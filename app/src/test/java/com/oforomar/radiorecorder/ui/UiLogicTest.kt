@@ -2,11 +2,13 @@ package com.oforomar.radiorecorder.ui
 
 import com.oforomar.radiorecorder.model.Program
 import com.oforomar.radiorecorder.model.ScheduleItem
+import com.oforomar.radiorecorder.ui.screens.home.formatHomeCardStatus
 import com.oforomar.radiorecorder.ui.screens.home.sortProgramsForHome
 import com.oforomar.radiorecorder.ui.screens.schedule.BroadcastPeriod
 import com.oforomar.radiorecorder.ui.screens.schedule.formatArchiveDateChip
 import com.oforomar.radiorecorder.ui.screens.schedule.groupItemsByPeriod
 import com.oforomar.radiorecorder.ui.screens.schedule.isItemOnAirNow
+import com.oforomar.radiorecorder.ui.screens.schedule.normalizeArabicSearch
 import com.oforomar.radiorecorder.ui.screens.schedule.periodForHour
 import com.oforomar.radiorecorder.ui.screens.settings.formatPaddingPreview
 import com.oforomar.radiorecorder.ui.screens.settings.isValidServerUrl
@@ -28,6 +30,19 @@ class UiLogicTest {
         val sorted = sortProgramsForHome(listOf(pausedLate, evening, pausedEarly, morning))
 
         assertEquals(listOf(3L, 2L, 1L, 4L), sorted.map { it.id })
+
+        val today = LocalDate.of(2026, 12, 4)
+        assertEquals("التحميل التلقائي متوقف", formatHomeCardStatus(pausedEarly, today))
+        assertEquals("تحميل تلقائي من الخادم", formatHomeCardStatus(morning, today))
+        val skipped = morning.copy(scheduleId = "prog_1", skippedDate = "2026-12-04")
+        assertEquals("لا يُذاع اليوم · تحميل تلقائي من الخادم", formatHomeCardStatus(skipped, today))
+    }
+
+    @Test
+    fun arabicSearchNormalizationMatchesAcrossHamzaAndDiacritics() {
+        assertTrue(normalizeArabicSearch("قُرْآنُ الفَجْر").contains(normalizeArabicSearch("قران")))
+        assertTrue(normalizeArabicSearch("إذاعة القرآن الكريم").contains(normalizeArabicSearch("اذاعه")))
+        assertTrue(normalizeArabicSearch("على مائدة القرآن").contains(normalizeArabicSearch("علي مائده")))
     }
 
     @Test
