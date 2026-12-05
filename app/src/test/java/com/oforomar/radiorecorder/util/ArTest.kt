@@ -55,5 +55,18 @@ class ArTest {
 
         assertEquals("أقل من ١ م.ب", Ar.size(512 * 1024L))
         assertEquals("٢ م.ب", Ar.size(2L * 1024 * 1024))
+
+        assertEquals("يوم واحد", Ar.dayCount(1))
+        assertEquals("يومان", Ar.dayCount(2))
+        assertEquals("٥ أيام", Ar.dayCount(5))
+        assertEquals("١٤ يوماً", Ar.dayCount(14))
+    }
+
+    @Test
+    fun normalizeSearchStripsDiacriticsTatweelQuranicMarksAndUnifiesHamza() {
+        assertEquals("قران الفجر", Ar.normalizeSearch("قُرْآنُ الفَجْرِ"))
+        assertEquals("اذاعه القران المومله علي مايده", Ar.normalizeSearch("إذاعة  القرآن   المُؤَمَّلَة على مائدة"))
+        assertEquals("اقروا القرءان الكريم", Ar.normalizeSearch("  اقـــرؤا\u0670 القُرْءَان\u06D6 الكَرِيم\u06E1  "))
+        assertEquals("fm 98.2 test", Ar.normalizeSearch("  FM  98.2  Test  "))
     }
 }

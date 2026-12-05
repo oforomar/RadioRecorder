@@ -165,30 +165,20 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
             return
         }
 
-        val existing = existingProgram
-        val trimmedName = st.name.trim()
-        val changedSchedule = existing == null ||
-            existing.name != trimmedName ||
-            existing.hour != st.hour ||
-            existing.minute != st.minute
-        val updatedSlot = if (timeEdited && existing?.scheduleId?.isNotEmpty() == true) {
-            st.hour * 60 + st.minute
-        } else {
-            existing?.slotMinutes ?: -1
-        }
+        val updated = ProgramActions.applyEditorSave(
+            existing = existingProgram,
+            name = st.name,
+            hour = st.hour,
+            minute = st.minute,
+            durationMin = st.durationMin,
+            days = finalDays,
+            folderUri = st.folderUri,
+            timeEdited = timeEdited,
+        )
         val msg = ProgramActions.saveProgram(
             ctx = getApplication(),
-            program = (existing ?: Program(id = 0, name = "", hour = 0, minute = 0, durationMin = 0)).copy(
-                name = trimmedName,
-                hour = st.hour,
-                minute = st.minute,
-                durationMin = st.durationMin,
-                days = finalDays,
-                folderUri = st.folderUri,
-                slotMinutes = updatedSlot,
-                skippedDate = if (changedSchedule) "" else existing?.skippedDate.orEmpty(),
-            ),
-            isNew = existing == null,
+            program = updated,
+            isNew = existingProgram == null,
         )
         boundKey = null
         _events.tryEmit(EditorEvent.Toast(msg))

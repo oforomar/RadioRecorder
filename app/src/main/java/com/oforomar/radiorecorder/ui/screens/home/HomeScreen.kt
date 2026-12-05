@@ -115,7 +115,7 @@ fun HomeRoute(
         TimePickerDialog(
             hour = program.hour,
             minute = program.minute,
-            title = "موعد «${program.name}»",
+            title = "موعد «${program.name}» (بتوقيت القاهرة)",
             onDismiss = { timeEditFor = null },
             onConfirm = { h, m ->
                 timeEditFor = null
@@ -535,8 +535,8 @@ private fun HomeProgramCard(
                         .semantics { contentDescription = "تغيير موعد ${p.name}" },
                 ) {
                     Text(
-                        text = Ar.time(p.hour, p.minute),
-                        style = t.screenTitle.tabular(),
+                        text = item.primaryTimeText,
+                        style = if (p.awaitingSchedule) t.body.semibold() else t.screenTitle.tabular(),
                         color = if (dim) c.textSecondary else c.accent,
                     )
                     Icon(
@@ -548,10 +548,18 @@ private fun HomeProgramCard(
                 }
 
                 Text(
-                    text = "${Ar.duration(p.durationMin)} · ${Ar.days(p.days)}",
+                    text = item.subtitleText,
                     style = t.secondary,
                     color = c.textSecondary,
                     modifier = Modifier.weight(1f),
+                )
+            }
+
+            item.secondaryTimeText?.let { cairoNote ->
+                Text(
+                    text = cairoNote,
+                    style = t.caption.tabular(),
+                    color = c.textSecondary,
                 )
             }
 

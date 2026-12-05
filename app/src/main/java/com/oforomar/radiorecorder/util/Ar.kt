@@ -109,6 +109,57 @@ object Ar {
         return if (mb < 1) "أقل من ١ م.ب" else digits(String.format(Locale.US, "%.0f", mb)) + " م.ب"
     }
 
+    fun dayCount(n: Int): String = when {
+        n == 1 -> "يوم واحد"
+        n == 2 -> "يومان"
+        n in 3..10 -> "${num(n)} أيام"
+        else -> "${num(n)} يوماً"
+    }
+
+    /**
+     * Normalizes Arabic text for search and title matching:
+     * strips diacritics/tatweel/Quranic marks, unifies أ/إ/آ/ٱ→ا, ى/ئ→ي, ة→ه, ؤ→و, collapses whitespace, lowercases.
+     */
+    fun normalizeSearch(s: String): String {
+        val sb = StringBuilder(s.length)
+        var lastWasSpace = true
+        for (c in s) {
+            if (isArabicDiacriticOrTatweel(c)) continue
+            if (c.isWhitespace()) {
+                if (!lastWasSpace) {
+                    sb.append(' ')
+                    lastWasSpace = true
+                }
+                continue
+            }
+            val mapped = when (c) {
+                'أ', 'إ', 'آ', 'ٱ' -> 'ا'
+                'ى', 'ئ' -> 'ي'
+                'ة' -> 'ه'
+                'ؤ' -> 'و'
+                else -> c.lowercaseChar()
+            }
+            sb.append(mapped)
+            lastWasSpace = false
+        }
+        val len = sb.length
+        if (len > 0 && sb[len - 1] == ' ') sb.setLength(len - 1)
+        return sb.toString()
+    }
+
+    private fun isArabicDiacriticOrTatweel(c: Char): Boolean = when (c) {
+        '\u0640', // Tatweel (kashida)
+        '\u0670', // Superscript Alef
+        in '\u0610'..'\u061A', // Arabic signs
+        in '\u064B'..'\u065F', // Tashkeel / Harakat
+        in '\u06D6'..'\u06DC', // Quranic annotation signs
+        in '\u06DF'..'\u06E4',
+        in '\u06E7'..'\u06E8',
+        in '\u06EA'..'\u06ED',
+        -> true
+        else -> false
+    }
+
     /** ISO date with Western digits, used in file names so they sort correctly. */
     val fileDate: DateTimeFormatter = DateTimeFormatter.ISO_LOCAL_DATE
 }

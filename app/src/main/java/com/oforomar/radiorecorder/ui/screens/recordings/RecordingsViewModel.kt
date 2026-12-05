@@ -129,7 +129,7 @@ class RecordingsViewModel(application: Application) : AndroidViewModel(applicati
         viewModelScope.launch {
             downloadingEpisodeId.value = ep.episodeId
             val ctx = getApplication<Application>()
-            val res = if (program.scheduleId.isNotEmpty()) {
+            val res = if (program.isSynced) {
                 EpisodeSync.downloadSingleEpisode(
                     ctx = ctx,
                     episode = ep,
@@ -181,14 +181,16 @@ class RecordingsViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     private fun fetchRemoteFor(p: Program): List<ServerEpisode> {
-        return if (p.scheduleId.isNotEmpty()) {
+        return if (p.isSynced) {
             ServerClient.fetchEpisodes(
                 scheduleId = p.scheduleId,
                 title = p.name,
-                slotMinutes = if (p.slotMinutes >= 0) p.slotMinutes else p.hour * 60 + p.minute,
+                slotMinutes = if (p.awaitingSchedule) -1 else if (p.slotMinutes >= 0) p.slotMinutes else p.hour * 60 + p.minute,
                 days = 30,
                 leadMin = Repo.leadMin,
                 trailMin = Repo.trailMin,
+                radioProgrammeId = p.radioProgrammeId,
+                singleDailySlot = p.singleDailySlot,
             )
         } else {
             EpisodeSync.customOccurrences(

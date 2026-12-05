@@ -21,7 +21,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.time.LocalDate
+import java.time.Instant
 import java.time.ZoneId
 
 /**
@@ -55,17 +55,28 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         EpisodeSync.state,
         extrasFlow,
     ) { programs, recordings, syncState, extras ->
-        val today = LocalDate.now(ZoneId.of("Africa/Cairo"))
+        val nowMs = System.currentTimeMillis()
+        val deviceZone = ZoneId.systemDefault()
+        val today = Instant.ofEpochMilli(nowMs).atZone(ProgramActions.CAIRO_ZONE).toLocalDate()
         val recordingCounts = recordings.asSequence()
             .filter { it.uri.isNotEmpty() }
             .groupingBy { it.programId }
             .eachCount()
         val ordered = sortProgramsForHome(programs).map { program ->
+            val displayTime = ProgramActions.formatProgramDisplayTime(
+                program = program,
+                nowMs = nowMs,
+                deviceZone = deviceZone,
+                referenceDate = today,
+            )
             HomeProgramItem(
                 program = program,
                 statusLabel = formatHomeCardStatus(program, today),
                 recordingCount = recordingCounts[program.id] ?: 0,
                 folderProblem = program.id in extras.folderProblems,
+                primaryTimeText = displayTime.primary,
+                secondaryTimeText = displayTime.secondary,
+                subtitleText = ProgramActions.formatProgramSubtitle(program),
             )
         }
         HomeUiState(

@@ -75,6 +75,8 @@ object ServerClient {
         days: Int = 30,
         leadMin: Int = 1,
         trailMin: Int = 2,
+        radioProgrammeId: String = "",
+        singleDailySlot: Boolean = false,
         httpClient: OkHttpClient = apiClient,
         baseUrl: String = Repo.serverUrl,
         apiToken: String = Repo.apiToken,
@@ -84,9 +86,11 @@ object ServerClient {
             .addQueryParameter("days", days.toString())
             .addQueryParameter("leadMin", leadMin.toString())
             .addQueryParameter("trailMin", trailMin.toString())
+        if (radioProgrammeId.isNotBlank()) builder.addQueryParameter("radioProgrammeId", radioProgrammeId)
         if (scheduleId.isNotBlank()) builder.addQueryParameter("scheduleId", scheduleId)
         if (title.isNotBlank()) builder.addQueryParameter("title", title)
         if (slotMinutes >= 0) builder.addQueryParameter("slotMinutes", slotMinutes.toString())
+        if (singleDailySlot) builder.addQueryParameter("singleDailySlot", "true")
         val body = executeGetString(httpClient, builder.build().toString(), apiToken)
         return parseEpisodes(body)
     }
@@ -251,15 +255,22 @@ object ServerClient {
                     status = o.optString("status", ""),
                     bytes = o.optLong("bytes", 0L),
                     gapSec = o.optInt("gapSec", 0),
+                    radioProgrammeId = cleanOptionalId(o, "radioProgrammeId"),
+                    observedDays = o.optInt("observedDays", 0),
+                    singleDailySlot = o.optBoolean("singleDailySlot", false),
+                    distinctTimes = parseDistinctTimes(o.optJSONArray("distinctTimes")),
+                    airsToday = o.optBoolean("airsToday", true),
                 ),
             )
         }
-        items.sortBy { it.startMinutes }
+        items.sortWith(compareBy<ScheduleItem>({ it.startMinutes }, { it.title }))
         return ScheduleFeed(
             date = root.optString("date", ""),
             updatedAt = root.optString("updatedAt", ""),
             programs = items,
             availableDates = jsonStringList(root.optJSONArray("availableDates")),
+            hasToday = root.optBoolean("hasToday", true),
+            todayDate = root.optString("todayDate", ""),
         )
     }
 
@@ -285,6 +296,8 @@ object ServerClient {
                     bytes = o.optLong("bytes", 0L),
                     gapSec = o.optInt("gapSec", 0),
                     status = parseRecStatus(o.optString("status", "OK")),
+                    radioProgrammeId = cleanOptionalId(o, "radioProgrammeId"),
+                    singleDailySlot = o.optBoolean("singleDailySlot", false),
                 ),
             )
         }
@@ -299,6 +312,25 @@ object ServerClient {
             bytes = o.optLong("bytes", 0L),
             gapSec = o.optInt("gapSec", 0),
         )
+    }
+
+    private fun cleanOptionalId(o: JSONObject, key: String): String {
+        if (o.isNull(key)) return ""
+        return o.optString(key, "").trim().takeUnless { it.equals("null", ignoreCase = true) }.orEmpty()
+    }
+
+    private fun parseDistinctTimes(arr: JSONArray?): List<Pair<Int, Int>> {
+        if (arr == null) return emptyList()
+        val out = mutableListOf<Pair<Int, Int>>()
+        for (i in 0 until arr.length()) {
+            val raw = arr.optString(i, "")
+            val parts = raw.split(":")
+            if (parts.size != 2) continue
+            val h = parts[0].toIntOrNull() ?: continue
+            val m = parts[1].toIntOrNull() ?: continue
+            if (h in 0..23 && m in 0..59) out.add(h to m)
+        }
+        return out
     }
 
     private fun parseRecStatus(raw: String?): RecStatus = when (raw?.uppercase()) {

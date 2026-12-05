@@ -1,8 +1,10 @@
 package com.oforomar.radiorecorder.ui.screens.home
 
 import androidx.compose.runtime.Immutable
+import com.oforomar.radiorecorder.data.ProgramActions
 import com.oforomar.radiorecorder.model.Program
 import com.oforomar.radiorecorder.model.ServerStatus
+import com.oforomar.radiorecorder.util.Ar
 import java.time.LocalDate
 
 @Immutable
@@ -11,6 +13,9 @@ data class HomeProgramItem(
     val statusLabel: String,
     val recordingCount: Int,
     val folderProblem: Boolean,
+    val primaryTimeText: String = Ar.time(program.hour, program.minute),
+    val secondaryTimeText: String? = null,
+    val subtitleText: String = ProgramActions.formatProgramSubtitle(program),
 )
 
 @Immutable
@@ -42,11 +47,12 @@ data class HomeUiState(
     val isEmpty: Boolean get() = !isLoading && programs.isEmpty()
 }
 
-/** Enabled programs first (ordered by broadcast time), paused programs below. */
+/** Enabled timed programs first (chronological), then enabled awaiting-schedule programs, then paused below. */
 internal fun sortProgramsForHome(programs: List<Program>): List<Program> =
     programs.sortedWith(
         compareBy<Program>(
             { if (it.enabled) 0 else 1 },
+            { it.awaitingSchedule },
             { it.hour * 60 + it.minute },
             { it.id },
         ),
@@ -55,6 +61,7 @@ internal fun sortProgramsForHome(programs: List<Program>): List<Program> =
 /** Distilled status copy for Home cards (omits broadcast time already shown in the time pill). */
 internal fun formatHomeCardStatus(program: Program, today: LocalDate): String = when {
     !program.enabled -> "التحميل التلقائي متوقف"
-    program.isSkippedOn(today) && program.runsOn(today.dayOfWeek) -> "لا يُذاع اليوم · تحميل تلقائي من الخادم"
+    program.awaitingSchedule -> "بانتظار ظهوره في الجدول — سيُحمَّل تلقائياً فور إضافته"
+    program.isSkippedOn(today) && program.usuallyRunsOn(today.dayOfWeek) -> "لا يُذاع اليوم · تحميل تلقائي من الخادم"
     else -> "تحميل تلقائي من الخادم"
 }

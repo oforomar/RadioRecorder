@@ -56,6 +56,65 @@ class EpisodeSyncTest {
             dismissedIds = setOf("ep_sat"),
         )
         assertTrue(afterDismiss.isEmpty())
+
+        // Awaiting programs never download until resolveAwaitingFromEpisodes locks them onto a slot.
+        val awaiting = ProgramActions.buildAwaitingProgram("خطبة الجمعة")
+        assertTrue(
+            EpisodeSync.selectPendingScheduleEpisodes(
+                program = awaiting,
+                remoteEpisodes = listOf(epSat),
+                existingRecordings = emptyList(),
+                dismissedIds = emptySet(),
+            ).isEmpty(),
+        )
+    }
+
+    @Test
+    fun resolveAwaitingFromEpisodesLocksSlotObservedDaysAndUuid() {
+        val awaiting = ProgramActions.buildAwaitingProgram("اقرؤا القرآن")
+        val epSun = ServerEpisode(
+            episodeId = "2026-11-29_prog_iqra_1715",
+            scheduleId = "prog_iqra",
+            title = "اقرؤا القرآن",
+            airDate = "2026-11-29", // Sunday
+            hour = 17,
+            minute = 15,
+            durationMin = 30,
+            startEpochMs = 1_000L,
+            endEpochMs = 2_000L,
+            bytes = 500_000L,
+            gapSec = 0,
+            status = RecStatus.OK,
+            radioProgrammeId = "uuid-iqra",
+            singleDailySlot = true,
+        )
+        val epTue = epSun.copy(
+            episodeId = "2026-12-01_prog_iqra_1845",
+            airDate = "2026-12-01", // Tuesday
+            hour = 18,
+            minute = 45,
+            startEpochMs = 3_000L,
+            endEpochMs = 4_000L,
+        )
+
+        val resolved = EpisodeSync.resolveAwaitingFromEpisodes(awaiting, listOf(epSun, epTue))!!
+        assertEquals(false, resolved.awaitingSchedule)
+        assertEquals(18, resolved.hour)
+        assertEquals(45, resolved.minute)
+        assertEquals(18 * 60 + 45, resolved.slotMinutes)
+        assertEquals("prog_iqra", resolved.scheduleId)
+        assertEquals("uuid-iqra", resolved.radioProgrammeId)
+        assertEquals(DayOfWeek.SUNDAY.bit() or DayOfWeek.TUESDAY.bit(), resolved.observedDays)
+        assertTrue(resolved.singleDailySlot)
+
+        // Once resolved with ALL_DAYS, both Sunday and Tuesday episodes qualify for auto-download.
+        val pending = EpisodeSync.selectPendingScheduleEpisodes(
+            program = resolved,
+            remoteEpisodes = listOf(epSun, epTue),
+            existingRecordings = emptyList(),
+            dismissedIds = emptySet(),
+        )
+        assertEquals(2, pending.size)
     }
 
     @Test

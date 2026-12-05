@@ -69,3 +69,134 @@ func TestStoreScheduleAndGaps(t *testing.T) {
 		t.Fatalf("expected merged gap 50s, got %d", gapSec)
 	}
 }
+
+func TestStoreV1MigrationBackfillAndCandidateEpisodes(t *testing.T) {
+	ctx := context.Background()
+	dbPath := filepath.Join(t.TempDir(), "v1.db")
+
+	// Create a v1 database using the original 11-column schema without radio_programme_id or norm_title.
+	st1, err := Open(dbPath)
+	if err != nil {
+		t.Fatalf("Open initial: %v", err)
+	}
+	if _, err := st1.db.Exec(`DROP TABLE schedule_items`); err != nil {
+		t.Fatal(err)
+	}
+	const v1DDL = `
+	CREATE TABLE schedule_items (
+		episode_id     TEXT PRIMARY KEY,
+		air_date       TEXT NOT NULL,
+		schedule_id    TEXT NOT NULL,
+		title          TEXT NOT NULL,
+		hour           INTEGER NOT NULL,
+		minute         INTEGER NOT NULL,
+		start_minutes  INTEGER NOT NULL,
+		duration_min   INTEGER NOT NULL,
+		start_epoch_ms INTEGER NOT NULL,
+		end_epoch_ms   INTEGER NOT NULL,
+		updated_at     TEXT NOT NULL
+	);`
+	if _, err := st1.db.Exec(v1DDL); err != nil {
+		t.Fatal(err)
+	}
+	base := time.Date(2026, 12, 1, 17, 15, 0, 0, time.UTC).UnixMilli()
+	if _, err := st1.db.Exec(`
+		INSERT INTO schedule_items (
+			episode_id, air_date, schedule_id, title, hour, minute,
+			start_minutes, duration_min, start_epoch_ms, end_epoch_ms, updated_at
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	`, "2026-12-01_prog_old_1715", "2026-12-01", "prog_old", "اقْرَؤُا القُرْآن", 17, 15, 1035, 30, base, base+30*60_000, "2026-12-01T00:00:00Z"); err != nil {
+		t.Fatal(err)
+	}
+	if err := st1.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	// Re-open with current Store.migrate(): should add columns and backfill norm_title.
+	st, err := Open(dbPath)
+	if err != nil {
+		t.Fatalf("Re-open migrated v1 db: %v", err)
+	}
+	defer st.Close()
+
+	// Insert newer days with radio_programme_id and variant spelling.
+	day2 := base + 24*3600_000
+	if err := st.ReplaceDaySchedule(ctx, "2026-12-02", []ScheduleItem{
+		{
+			EpisodeID:        "2026-12-02_prog_new_1715",
+			AirDate:          "2026-12-02",
+			ScheduleID:       "prog_new",
+			RadioProgrammeID: "uuid-iqra",
+			Title:            "اقرؤا القرآن",
+			Hour:             17,
+			Minute:           15,
+			StartMinutes:     1035,
+			DurationMin:      30,
+			StartEpochMs:     day2,
+			EndEpochMs:       day2 + 30*60_000,
+			UpdatedAt:        "2026-12-02T00:00:00Z",
+		},
+		{
+			EpisodeID:        "2026-12-02_prog_other_1800",
+			AirDate:          "2026-12-02",
+			ScheduleID:       "prog_other",
+			RadioProgrammeID: "uuid-other",
+			Title:            "برنامج آخر",
+			Hour:             18,
+			Minute:           0,
+			StartMinutes:     1080,
+			DurationMin:      30,
+			StartEpochMs:     day2 + 45*60_000,
+			EndEpochMs:       day2 + 75*60_000,
+			UpdatedAt:        "2026-12-02T00:00:00Z",
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	all, err := st.AllScheduleItems(ctx, 10)
+	if err != nil || len(all) != 3 {
+		t.Fatalf("AllScheduleItems got %d, err=%v", len(all), err)
+	}
+	if all[0].AirDate != "2026-12-02" {
+		t.Fatalf("expected newest air_date first, got %s", all[0].AirDate)
+	}
+
+	// CandidateEpisodes should match both the UUID row and the backfilled v1 row lacking UUID,
+	// even when queried with a slightly different Arabic spelling.
+	cands, err := st.CandidateEpisodes(ctx, "uuid-iqra", "prog_new", "إقرؤا القران", base-1000)
+	if err != nil {
+		t.Fatalf("CandidateEpisodes: %v", err)
+	}
+	if len(cands) != 2 {
+		t.Fatalf("expected 2 candidates (UUID + legacy norm_title fallback), got %d: %+v", len(cands), cands)
+	}
+
+	// Unrelated row with a DIFFERENT radioProgrammeId must not match even if schedule_id collided.
+	if err := st.ReplaceDaySchedule(ctx, "2026-12-03", []ScheduleItem{
+		{
+			EpisodeID:        "2026-12-03_prog_new_1900",
+			AirDate:          "2026-12-03",
+			ScheduleID:       "prog_new",
+			RadioProgrammeID: "uuid-different",
+			Title:            "اقرؤا القرآن",
+			Hour:             19,
+			Minute:           0,
+			StartMinutes:     1140,
+			DurationMin:      30,
+			StartEpochMs:     day2 + 24*3600_000,
+			EndEpochMs:       day2 + 24*3600_000 + 30*60_000,
+			UpdatedAt:        "2026-12-03T00:00:00Z",
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	filtered, err := st.CandidateEpisodes(ctx, "uuid-iqra", "prog_new", "اقرؤا القرآن", base-1000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(filtered) != 2 {
+		t.Fatalf("expected uuid-different row excluded, got %d: %+v", len(filtered), filtered)
+	}
+}
+

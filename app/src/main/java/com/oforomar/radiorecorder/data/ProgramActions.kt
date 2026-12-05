@@ -2,6 +2,7 @@ package com.oforomar.radiorecorder.data
 
 import android.content.Context
 import android.net.Uri
+import com.oforomar.radiorecorder.model.ALL_DAYS
 import com.oforomar.radiorecorder.model.Program
 import com.oforomar.radiorecorder.model.Recording
 import com.oforomar.radiorecorder.model.ScheduleItem
@@ -11,13 +12,23 @@ import com.oforomar.radiorecorder.sync.SyncScheduler
 import com.oforomar.radiorecorder.util.Ar
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.time.Instant
 import java.time.LocalDate
+import java.time.LocalTime
+import java.time.ZoneId
+import java.time.ZonedDateTime
 
 /**
  * Coordinates multi-step mutations across Repo, SyncScheduler, and SAF Folders
  * so Compose screens stay declarative and free of duplicated side-effect chains.
  */
 object ProgramActions {
+    val CAIRO_ZONE: ZoneId = ZoneId.of("Africa/Cairo")
+
+    data class DisplayTime(
+        val primary: String,
+        val secondary: String? = null,
+    )
 
     fun saveProgram(
         ctx: Context,
@@ -39,23 +50,28 @@ object ProgramActions {
         item: ScheduleItem,
         existing: Program?,
         folderUri: String,
+        lockToObservedDays: Boolean = false,
+        todayCairo: LocalDate = LocalDate.now(CAIRO_ZONE),
+        hasTodayFeed: Boolean = true,
     ): String {
-        val updated = (existing ?: Program(
-            id = 0,
-            name = item.title,
-            hour = item.hour,
-            minute = item.minute,
-            durationMin = item.durationMin,
-        )).copy(
-            hour = item.hour,
-            minute = item.minute,
-            durationMin = item.durationMin,
+        val updated = buildFromScheduleItem(
+            item = item,
+            existing = existing,
             folderUri = folderUri,
-            scheduleId = item.id,
-            slotMinutes = item.startMinutes,
-            skippedDate = "",
+            lockToObservedDays = lockToObservedDays,
+            todayCairo = todayCairo,
+            hasTodayFeed = hasTodayFeed,
         )
         return saveProgram(ctx, updated, isNew = existing == null, includeNameInToast = true)
+    }
+
+    fun saveAwaitingProgram(
+        ctx: Context,
+        name: String,
+        folderUri: String = "",
+    ): String {
+        val program = buildAwaitingProgram(name = name, folderUri = folderUri)
+        return saveProgram(ctx, program, isNew = true, includeNameInToast = true)
     }
 
     fun toggleEnabled(ctx: Context, program: Program, enabled: Boolean): String {
@@ -68,8 +84,11 @@ object ProgramActions {
     }
 
     fun updateTime(ctx: Context, program: Program, hour: Int, minute: Int): String {
-        val updated = Repo.upsert(program.copy(hour = hour, minute = minute, skippedDate = ""))
+        val updated = Repo.upsert(applyManualTimeEdit(program, hour, minute))
         SyncScheduler.schedulePeriodic(ctx)
+        if (updated.enabled && Repo.apiToken.isNotBlank()) {
+            SyncScheduler.enqueueNow(ctx)
+        }
         return formatToggleAnnouncement(updated)
     }
 
@@ -111,27 +130,178 @@ object ProgramActions {
         SyncScheduler.schedulePeriodic(ctx)
     }
 
+    internal fun buildFromScheduleItem(
+        item: ScheduleItem,
+        existing: Program?,
+        folderUri: String,
+        lockToObservedDays: Boolean = false,
+        todayCairo: LocalDate = LocalDate.now(CAIRO_ZONE),
+        hasTodayFeed: Boolean = true,
+    ): Program {
+        val daysMask = if (lockToObservedDays && item.observedDays != 0) item.observedDays else ALL_DAYS
+        val todayStr = todayCairo.toString()
+        val base = existing ?: Program(
+            id = 0,
+            name = item.title,
+            hour = item.hour,
+            minute = item.minute,
+            durationMin = item.durationMin,
+        )
+        val newObserved = if (item.observedDays != 0) item.observedDays else base.observedDays
+        return base.copy(
+            name = item.title,
+            hour = item.hour,
+            minute = item.minute,
+            durationMin = item.durationMin,
+            days = daysMask,
+            folderUri = folderUri,
+            scheduleId = item.id,
+            radioProgrammeId = item.radioProgrammeId.ifEmpty { base.radioProgrammeId },
+            slotMinutes = item.startMinutes,
+            observedDays = newObserved,
+            confirmedDate = if (hasTodayFeed && item.airsToday) todayStr else "",
+            skippedDate = if (hasTodayFeed && !item.airsToday) todayStr else "",
+            singleDailySlot = item.singleDailySlot || base.singleDailySlot,
+            awaitingSchedule = false,
+        )
+    }
+
+    internal fun buildAwaitingProgram(name: String, folderUri: String = ""): Program {
+        val trimmed = name.trim()
+        return Program(
+            id = 0,
+            name = trimmed,
+            hour = 0,
+            minute = 0,
+            durationMin = 30,
+            days = ALL_DAYS,
+            enabled = true,
+            folderUri = folderUri,
+            scheduleId = ScheduleSync.makeProgramId(trimmed),
+            slotMinutes = -1,
+            singleDailySlot = true,
+            awaitingSchedule = true,
+        )
+    }
+
+    internal fun applyManualTimeEdit(program: Program, hour: Int, minute: Int): Program =
+        program.copy(
+            hour = hour,
+            minute = minute,
+            slotMinutes = if (program.isSynced) hour * 60 + minute else program.slotMinutes,
+            skippedDate = "",
+            awaitingSchedule = false,
+        )
+
+    internal fun applyEditorSave(
+        existing: Program?,
+        name: String,
+        hour: Int,
+        minute: Int,
+        durationMin: Int,
+        days: Int,
+        folderUri: String,
+        timeEdited: Boolean = false,
+    ): Program {
+        val trimmedName = name.trim()
+        if (existing == null) {
+            return Program(
+                id = 0,
+                name = trimmedName,
+                hour = hour,
+                minute = minute,
+                durationMin = durationMin,
+                days = days,
+                folderUri = folderUri,
+            )
+        }
+        val nameChanged = existing.name != trimmedName
+        val timeChanged = existing.hour != hour || existing.minute != minute
+        val daysChanged = existing.days != days
+        val changedSchedule = nameChanged || timeChanged || daysChanged
+        val manualTimeUpdated = existing.isSynced && (timeChanged || timeEdited)
+        return existing.copy(
+            name = trimmedName,
+            hour = hour,
+            minute = minute,
+            durationMin = durationMin,
+            days = days,
+            folderUri = folderUri,
+            slotMinutes = if (manualTimeUpdated) hour * 60 + minute else existing.slotMinutes,
+            awaitingSchedule = if (manualTimeUpdated) false else existing.awaitingSchedule,
+            skippedDate = if (changedSchedule) "" else existing.skippedDate,
+            scheduleId = if (nameChanged && existing.awaitingSchedule) {
+                ScheduleSync.makeProgramId(trimmedName)
+            } else {
+                existing.scheduleId
+            },
+        )
+    }
+
+    internal fun isDifferentTimezoneFromCairo(
+        nowMs: Long = System.currentTimeMillis(),
+        deviceZone: ZoneId = ZoneId.systemDefault(),
+    ): Boolean {
+        val instant = Instant.ofEpochMilli(nowMs)
+        return CAIRO_ZONE.rules.getOffset(instant) != deviceZone.rules.getOffset(instant)
+    }
+
+    /**
+     * All programs are anchored to Cairo wall-clock time on the server; converts to [deviceZone]
+     * and shows the Cairo reference when the user's phone has a different UTC offset.
+     */
+    internal fun formatProgramDisplayTime(
+        program: Program,
+        nowMs: Long = System.currentTimeMillis(),
+        deviceZone: ZoneId = ZoneId.systemDefault(),
+        referenceDate: LocalDate? = null,
+    ): DisplayTime {
+        if (program.awaitingSchedule) return DisplayTime("بانتظار الجدول", null)
+        val cairoText = Ar.time(program.hour, program.minute)
+        val refDate = referenceDate ?: Instant.ofEpochMilli(nowMs).atZone(CAIRO_ZONE).toLocalDate()
+        val cairoZdt = ZonedDateTime.of(refDate, LocalTime.of(program.hour, program.minute), CAIRO_ZONE)
+        val localZdt = cairoZdt.withZoneSameInstant(deviceZone)
+        return if (cairoZdt.offset == localZdt.offset) {
+            DisplayTime(cairoText, null)
+        } else {
+            DisplayTime(
+                primary = Ar.time(localZdt.hour, localZdt.minute),
+                secondary = "بتوقيتك · $cairoText بتوقيت القاهرة",
+            )
+        }
+    }
+
+    internal fun formatProgramSubtitle(program: Program): String = when {
+        program.awaitingSchedule -> "مراقبة تلقائية من الجدول"
+        program.isSynced && program.days == ALL_DAYS && program.observedDays != 0 && (program.observedDays and ALL_DAYS) != ALL_DAYS ->
+            "${Ar.duration(program.durationMin)} · ${Ar.days(program.observedDays)} (تلقائي)"
+        else -> "${Ar.duration(program.durationMin)} · ${Ar.days(program.days)}"
+    }
+
     internal fun formatSaveAnnouncement(
         program: Program,
         isNew: Boolean,
         includeName: Boolean,
     ): String = when {
         !program.enabled -> "تم الحفظ"
+        program.awaitingSchedule -> "سيُحمَّل «${program.name}» تلقائياً فور ظهوره في الجدول"
         includeName && isNew -> "تمت إضافة «${program.name}» — ستُحمَّل حلقاته تلقائياً من الخادم"
         includeName -> "تم حفظ «${program.name}»"
         isNew -> "تمت الإضافة — ستُحمَّل الحلقات تلقائياً من الخادم"
         else -> "تم الحفظ"
     }
 
-    internal fun formatToggleAnnouncement(program: Program): String =
-        if (program.enabled) "تم تفعيل التحميل التلقائي لـ«${program.name}»"
-        else "تم إيقاف التحميل التلقائي لـ«${program.name}»"
+    internal fun formatToggleAnnouncement(program: Program): String = when {
+        !program.enabled -> "تم إيقاف التحميل التلقائي لـ«${program.name}»"
+        program.awaitingSchedule -> "بانتظار ظهور «${program.name}» في الجدول"
+        else -> "تم تفعيل التحميل التلقائي لـ«${program.name}»"
+    }
 
-    internal fun formatProgramStatusLabel(program: Program, today: LocalDate): String {
-        if (!program.enabled) return "التحميل التلقائي متوقف"
-        if (program.isSkippedOn(today) && program.runsOn(today.dayOfWeek)) {
-            return "لا يُذاع اليوم · تحميل تلقائي من الخادم"
-        }
-        return "تحميل تلقائي من الخادم · ${Ar.time(program.hour, program.minute)}"
+    internal fun formatProgramStatusLabel(program: Program, today: LocalDate): String = when {
+        !program.enabled -> "التحميل التلقائي متوقف"
+        program.awaitingSchedule -> "بانتظار ظهوره في الجدول — سيُحمَّل تلقائياً فور إضافته"
+        program.isSkippedOn(today) && program.usuallyRunsOn(today.dayOfWeek) ->
+            "لا يُذاع اليوم · تحميل تلقائي من الخادم"
+        else -> "تحميل تلقائي من الخادم · ${Ar.time(program.hour, program.minute)}"
     }
 }

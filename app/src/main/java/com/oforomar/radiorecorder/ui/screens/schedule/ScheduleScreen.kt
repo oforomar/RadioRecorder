@@ -33,6 +33,7 @@ import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -106,14 +107,18 @@ fun ScheduleRoute(
         onRefresh = viewModel::onRefresh,
         onQueryChange = viewModel::onQueryChange,
         onSelectDate = viewModel::onSelectDate,
+        onSwitchToAllPrograms = viewModel::onSwitchToAllPrograms,
         onSelectItem = viewModel::onSelectItem,
+        onWatchByName = viewModel::onOpenWatchByName,
         onCustomTime = onCustomTime,
         onDismissSheet = viewModel::onDismissSheet,
         onSaveSubscription = viewModel::onSaveSubscription,
+        onSaveWatchByName = viewModel::onSaveWatchByName,
         onDownloadEpisodeNow = viewModel::onDownloadEpisodeNow,
         onToggleFolderOptions = viewModel::onToggleFolderOptions,
+        onToggleLockDays = viewModel::onToggleLockDays,
         onPickFolder = {
-            val uri = state.sheet?.folderUri.orEmpty()
+            val uri = (state.sheet?.folderUri ?: state.watchSheet?.folderUri).orEmpty()
             pickFolder.launch(if (uri.isEmpty()) Folders.musicInitialUri else Uri.parse(uri))
         },
         onResetFolder = viewModel::onResetFolder,
@@ -121,8 +126,8 @@ fun ScheduleRoute(
 }
 
 /**
- * Pure stateless Schedule & 30-day Archive picker built strictly from [AppTheme] tokens
- * and `ui/components/`. Handles Loading, Empty, Content, and Error states cleanly.
+ * Pure stateless Schedule, deduplicated Server Catalog ("كل البرامج"), and 30-day Archive picker
+ * built strictly from [AppTheme] tokens and `ui/components/`.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -132,12 +137,16 @@ fun ScheduleScreen(
     onRefresh: () -> Unit,
     onQueryChange: (String) -> Unit,
     onSelectDate: (String) -> Unit,
+    onSwitchToAllPrograms: () -> Unit = {},
     onSelectItem: (ScheduleItem) -> Unit,
+    onWatchByName: () -> Unit = {},
     onCustomTime: () -> Unit,
     onDismissSheet: () -> Unit,
     onSaveSubscription: () -> Unit,
+    onSaveWatchByName: () -> Unit = {},
     onDownloadEpisodeNow: () -> Unit,
     onToggleFolderOptions: () -> Unit,
+    onToggleLockDays: () -> Unit = {},
     onPickFolder: () -> Unit,
     onResetFolder: () -> Unit,
 ) {
@@ -211,10 +220,10 @@ fun ScheduleScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
                     Text(
-                        text = if (state.dateLabel.isNotEmpty()) {
-                            "جدول ${state.dateLabel} (${Ar.num(state.totalFilteredCount)} برنامج)"
-                        } else {
-                            "${Ar.num(state.totalFilteredCount)} برنامج"
+                        text = when {
+                            state.isCatalogMode -> "كل البرامج المتاحة (${Ar.num(state.totalFilteredCount)} برنامج)"
+                            state.dateLabel.isNotEmpty() -> "جدول ${state.dateLabel} (${Ar.num(state.totalFilteredCount)} برنامج)"
+                            else -> "${Ar.num(state.totalFilteredCount)} برنامج"
                         },
                         style = t.caption.tabular(),
                         color = c.textSecondary,
@@ -264,21 +273,43 @@ fun ScheduleScreen(
                 }
                 state.isEmpty -> {
                     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        AppEmptyState(
-                            icon = RadioIcon,
-                            title = "لا توجد برامج مطابقة",
-                            message = if (state.isSearching) {
-                                "جرّب كلمة بحث أخرى أو اختر يوماً آخر من الأرشيف."
-                            } else {
-                                "لم تصل بيانات جدول هذا اليوم بعد."
-                            },
-                            actionLabel = if (state.isSearching) "مسح البحث" else "تحديث",
-                            onAction = if (state.isSearching) {
-                                { onQueryChange("") }
-                            } else {
-                                onRefresh
-                            },
-                        )
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(s.md),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
+                            AppEmptyState(
+                                icon = RadioIcon,
+                                title = "لا توجد برامج مطابقة",
+                                message = if (state.isSearching) {
+                                    "جرّب كلمة بحث أخرى أو اطلب مراقبة البرنامج فور ظهوره في الجدول."
+                                } else {
+                                    "لم تصل بيانات جدول هذا اليوم بعد."
+                                },
+                                actionLabel = if (state.isSearching) "مسح البحث" else "تحديث",
+                                onAction = if (state.isSearching) {
+                                    { onQueryChange("") }
+                                } else {
+                                    onRefresh
+                                },
+                            )
+                            if (state.isSearching && state.canSearchAllPrograms) {
+                                AppButton(
+                                    text = "البحث في كل البرامج",
+                                    onClick = onSwitchToAllPrograms,
+                                    variant = AppButtonVariant.Secondary,
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            }
+                            if (state.isSearching && state.canWatchByName) {
+                                AppButton(
+                                    text = "سجّل «${state.query.trim()}» فور ظهوره في الجدول",
+                                    onClick = onWatchByName,
+                                    variant = AppButtonVariant.Secondary,
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            }
+                        }
                     }
                 }
                 else -> {
@@ -294,6 +325,16 @@ fun ScheduleScreen(
                                     onClick = { onSelectItem(row.item) },
                                     modifier = Modifier.animateItem(),
                                 )
+                            }
+                            if (state.canWatchByName) {
+                                item(key = "watch_by_name") {
+                                    AppButton(
+                                        text = "سجّل «${state.query.trim()}» فور ظهوره في الجدول",
+                                        onClick = onWatchByName,
+                                        variant = AppButtonVariant.Secondary,
+                                        modifier = Modifier.fillMaxWidth(),
+                                    )
+                                }
                             }
                         } else {
                             state.periodGroups.forEach { group ->
@@ -324,12 +365,29 @@ fun ScheduleScreen(
         AppSheet(
             onDismissRequest = onDismissSheet,
             title = sheet.item.title,
-            subtitle = "${Ar.time(sheet.item.hour, sheet.item.minute)} · ${Ar.duration(sheet.item.durationMin)}",
+            subtitle = formatItemTimeAndDuration(sheet.item, sheet.isCatalogMode),
         ) {
             ScheduleItemSheetBody(
                 sheet = sheet,
                 onSaveSubscription = onSaveSubscription,
                 onDownloadEpisodeNow = onDownloadEpisodeNow,
+                onToggleFolderOptions = onToggleFolderOptions,
+                onToggleLockDays = onToggleLockDays,
+                onPickFolder = onPickFolder,
+                onResetFolder = onResetFolder,
+            )
+        }
+    }
+
+    state.watchSheet?.let { watch ->
+        AppSheet(
+            onDismissRequest = onDismissSheet,
+            title = watch.name,
+            subtitle = "مراقبة تلقائية من الجدول",
+        ) {
+            WatchByNameSheetBody(
+                watch = watch,
+                onSaveWatchByName = onSaveWatchByName,
                 onToggleFolderOptions = onToggleFolderOptions,
                 onPickFolder = onPickFolder,
                 onResetFolder = onResetFolder,
@@ -344,13 +402,34 @@ internal fun ScheduleItemSheetBody(
     onSaveSubscription: () -> Unit,
     onDownloadEpisodeNow: () -> Unit,
     onToggleFolderOptions: () -> Unit,
+    onToggleLockDays: () -> Unit = {},
     onPickFolder: () -> Unit,
     onResetFolder: () -> Unit,
 ) {
     val c = AppTheme.colors
     val s = AppTheme.spacing
-    val sz = AppTheme.sizes
     val t = AppTheme.type
+
+    if (sheet.item.observedDays != 0) {
+        Text(
+            text = "أيام الإذاعة: ${Ar.days(sheet.item.observedDays)}",
+            style = t.secondary,
+            color = c.textSecondary,
+        )
+    }
+
+    if (sheet.isCatalogMode && !sheet.item.airsToday) {
+        AppCard(
+            tone = AppCardTone.Subtle,
+            contentPadding = PaddingValues(horizontal = s.md, vertical = s.sm),
+        ) {
+            Text(
+                text = "لا يُذاع اليوم — سيُحمَّل تلقائياً فور توفر حلقة جديدة.",
+                style = t.caption,
+                color = c.textSecondary,
+            )
+        }
+    }
 
     // Single primary filled CTA inside the sheet.
     AppButton(
@@ -361,14 +440,15 @@ internal fun ScheduleItemSheetBody(
     )
 
     if (sheet.item.available && sheet.item.episodeId.isNotEmpty()) {
+        val dlLabel = when {
+            sheet.downloadingNow -> "جارٍ التحميل…"
+            sheet.isCatalogMode && sheet.item.bytes > 0 -> "تحميل أحدث حلقة الآن (${Ar.size(sheet.item.bytes)})"
+            sheet.isCatalogMode -> "تحميل أحدث حلقة الآن"
+            sheet.item.bytes > 0 -> "تحميل هذه الحلقة الآن (${Ar.size(sheet.item.bytes)})"
+            else -> "تحميل هذه الحلقة الآن"
+        }
         AppButton(
-            text = if (sheet.downloadingNow) {
-                "جارٍ التحميل…"
-            } else if (sheet.item.bytes > 0) {
-                "تحميل هذه الحلقة الآن (${Ar.size(sheet.item.bytes)})"
-            } else {
-                "تحميل هذه الحلقة الآن"
-            },
+            text = dlLabel,
             onClick = onDownloadEpisodeNow,
             variant = AppButtonVariant.Secondary,
             icon = DownloadIcon,
@@ -378,8 +458,14 @@ internal fun ScheduleItemSheetBody(
         )
     }
 
+    val optionsLabel = when {
+        sheet.showFolderOptions && sheet.canLockToObservedDays -> "إخفاء خيارات الحفظ والأيام"
+        sheet.showFolderOptions -> "إخفاء خيارات مجلد الحفظ"
+        sheet.canLockToObservedDays -> "خيارات مجلد الحفظ والأيام"
+        else -> "اختيار مجلد حفظ مخصص"
+    }
     AppButton(
-        text = if (sheet.showFolderOptions) "إخفاء خيارات مجلد الحفظ" else "اختيار مجلد حفظ مخصص",
+        text = optionsLabel,
         onClick = onToggleFolderOptions,
         variant = AppButtonVariant.Text,
         icon = if (sheet.showFolderOptions) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
@@ -388,55 +474,140 @@ internal fun ScheduleItemSheetBody(
     )
 
     AnimatedVisibility(visible = sheet.showFolderOptions) {
-        val hasProblem = sheet.folderUri.isNotEmpty() && !sheet.folderOk
-        Column(verticalArrangement = Arrangement.spacedBy(s.sm)) {
-            AppCard(
-                tone = if (hasProblem) AppCardTone.Error else AppCardTone.Subtle,
-                onClick = onPickFolder,
-                clickDescription = "تغيير مجلد الحفظ",
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(s.md),
-                    modifier = Modifier.fillMaxWidth(),
+        Column(verticalArrangement = Arrangement.spacedBy(s.md)) {
+            if (sheet.canLockToObservedDays) {
+                AppCard(
+                    tone = AppCardTone.Subtle,
+                    onClick = onToggleLockDays,
+                    clickDescription = "قصر التحميل على هذه الأيام فقط",
                 ) {
-                    Icon(
-                        imageVector = FolderIcon,
-                        contentDescription = null,
-                        tint = if (hasProblem) c.error else c.accent,
-                        modifier = Modifier.size(sz.iconMd),
-                    )
-                    Text(
-                        text = sheet.folderLabel,
-                        style = t.body.merge(TextStyle(textDirection = TextDirection.Content)),
-                        color = if (hasProblem) c.onErrorSoft else c.textPrimary,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f),
-                    )
-                    Text(
-                        text = "تغيير",
-                        style = t.secondary.semibold(),
-                        color = if (hasProblem) c.error else c.accent,
+                    AppListRow(
+                        title = "قصر التحميل على هذه الأيام فقط",
+                        subtitle = if (sheet.lockToObservedDays) {
+                            "سيُحمَّل فقط في: ${Ar.days(sheet.item.observedDays)}."
+                        } else {
+                            "تلقائي: يتابع البرنامج في أي يوم يظهر فيه بالجدول."
+                        },
+                        trailing = {
+                            Switch(
+                                checked = sheet.lockToObservedDays,
+                                onCheckedChange = null,
+                            )
+                        },
                     )
                 }
             }
-            Text(
-                text = when {
-                    sheet.folderUri.isEmpty() -> "المجلد الافتراضي. اضغط لاختيار مجلد آخر."
-                    hasProblem -> "هذا المجلد لم يعد متاحاً — اختر مجلداً آخر، وإلا ستُحفظ الحلقات في المجلد الافتراضي."
-                    else -> "تُحفظ تسجيلات هذا البرنامج مباشرة في هذا المجلد."
-                },
-                style = t.caption,
-                color = if (hasProblem) c.error else c.textSecondary,
+            ScheduleFolderOptionsBlock(
+                folderUri = sheet.folderUri,
+                folderLabel = sheet.folderLabel,
+                folderOk = sheet.folderOk,
+                onPickFolder = onPickFolder,
+                onResetFolder = onResetFolder,
             )
-            if (sheet.folderUri.isNotEmpty()) {
-                AppButton(
-                    text = "الرجوع إلى المجلد الافتراضي",
-                    onClick = onResetFolder,
-                    variant = AppButtonVariant.Text,
+        }
+    }
+}
+
+@Composable
+internal fun WatchByNameSheetBody(
+    watch: ScheduleWatchSheetState,
+    onSaveWatchByName: () -> Unit,
+    onToggleFolderOptions: () -> Unit,
+    onPickFolder: () -> Unit,
+    onResetFolder: () -> Unit,
+) {
+    val c = AppTheme.colors
+    val t = AppTheme.type
+
+    Text(
+        text = "لا يظهر هذا البرنامج في الجدول حالياً (مثل البرامج الموسمية أو الرمضانية). عند تفعيل المراقبة سنحمّل حلقاته تلقائياً فور ظهوره.",
+        style = t.secondary,
+        color = c.textSecondary,
+    )
+    AppButton(
+        text = "تفعيل المراقبة والتحميل التلقائي",
+        onClick = onSaveWatchByName,
+        modifier = Modifier.fillMaxWidth(),
+    )
+    AppButton(
+        text = if (watch.showFolderOptions) "إخفاء خيارات مجلد الحفظ" else "اختيار مجلد حفظ مخصص",
+        onClick = onToggleFolderOptions,
+        variant = AppButtonVariant.Text,
+        icon = if (watch.showFolderOptions) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
+        modifier = Modifier.fillMaxWidth(),
+    )
+    AnimatedVisibility(visible = watch.showFolderOptions) {
+        ScheduleFolderOptionsBlock(
+            folderUri = watch.folderUri,
+            folderLabel = watch.folderLabel,
+            folderOk = watch.folderOk,
+            onPickFolder = onPickFolder,
+            onResetFolder = onResetFolder,
+        )
+    }
+}
+
+@Composable
+private fun ScheduleFolderOptionsBlock(
+    folderUri: String,
+    folderLabel: String,
+    folderOk: Boolean,
+    onPickFolder: () -> Unit,
+    onResetFolder: () -> Unit,
+) {
+    val c = AppTheme.colors
+    val s = AppTheme.spacing
+    val sz = AppTheme.sizes
+    val t = AppTheme.type
+    val hasProblem = folderUri.isNotEmpty() && !folderOk
+
+    Column(verticalArrangement = Arrangement.spacedBy(s.sm)) {
+        AppCard(
+            tone = if (hasProblem) AppCardTone.Error else AppCardTone.Subtle,
+            onClick = onPickFolder,
+            clickDescription = "تغيير مجلد الحفظ",
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(s.md),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Icon(
+                    imageVector = FolderIcon,
+                    contentDescription = null,
+                    tint = if (hasProblem) c.error else c.accent,
+                    modifier = Modifier.size(sz.iconMd),
+                )
+                Text(
+                    text = folderLabel,
+                    style = t.body.merge(TextStyle(textDirection = TextDirection.Content)),
+                    color = if (hasProblem) c.onErrorSoft else c.textPrimary,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                Text(
+                    text = "تغيير",
+                    style = t.secondary.semibold(),
+                    color = if (hasProblem) c.error else c.accent,
                 )
             }
+        }
+        Text(
+            text = when {
+                folderUri.isEmpty() -> "المجلد الافتراضي. اضغط لاختيار مجلد آخر."
+                hasProblem -> "هذا المجلد لم يعد متاحاً — اختر مجلداً آخر، وإلا ستُحفظ الحلقات في المجلد الافتراضي."
+                else -> "تُحفظ تسجيلات هذا البرنامج مباشرة في هذا المجلد."
+            },
+            style = t.caption,
+            color = if (hasProblem) c.error else c.textSecondary,
+        )
+        if (folderUri.isNotEmpty()) {
+            AppButton(
+                text = "الرجوع إلى المجلد الافتراضي",
+                onClick = onResetFolder,
+                variant = AppButtonVariant.Text,
+            )
         }
     }
 }
@@ -483,6 +654,7 @@ private fun ScheduleItemCard(
     val c = AppTheme.colors
     val s = AppTheme.spacing
     val sz = AppTheme.sizes
+    val t = AppTheme.type
     val item = row.item
 
     AppCard(
@@ -502,7 +674,7 @@ private fun ScheduleItemCard(
             }
             AppListRow(
                 title = item.title,
-                subtitle = "${Ar.time(item.hour, item.minute)} · ${Ar.duration(item.durationMin)}",
+                subtitle = row.subtitle,
                 caption = if (item.available) {
                     if (item.bytes > 0) "متاح للتحميل الفوري · ${Ar.size(item.bytes)}"
                     else "متاح للتحميل الفوري"
@@ -527,6 +699,13 @@ private fun ScheduleItemCard(
                     }
                 } else null,
             )
+            if (!row.daysLine.isNullOrBlank()) {
+                Text(
+                    text = row.daysLine,
+                    style = t.caption,
+                    color = if (row.added) c.onAccentSoft else c.textSecondary,
+                )
+            }
         }
     }
 }

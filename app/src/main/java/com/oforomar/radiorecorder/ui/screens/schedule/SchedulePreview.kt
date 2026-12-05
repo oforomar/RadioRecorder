@@ -3,10 +3,13 @@ package com.oforomar.radiorecorder.ui.screens.schedule
 import android.content.res.Configuration
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.tooling.preview.Preview
+import com.oforomar.radiorecorder.model.ALL_DAYS
 import com.oforomar.radiorecorder.model.ScheduleItem
+import com.oforomar.radiorecorder.model.bit
 import com.oforomar.radiorecorder.ui.components.AppSheetPreviewFrame
 import com.oforomar.radiorecorder.ui.theme.RadioMinimalTheme
 import com.oforomar.radiorecorder.util.Ar
+import java.time.DayOfWeek
 
 private val SampleFajr = ScheduleItem(
     id = "prog_fajr",
@@ -17,6 +20,9 @@ private val SampleFajr = ScheduleItem(
     episodeId = "ep_fajr_20261204",
     available = true,
     bytes = 18L * 1024 * 1024,
+    observedDays = ALL_DAYS,
+    singleDailySlot = true,
+    airsToday = true,
 )
 
 private val SampleDhuhr = ScheduleItem(
@@ -28,6 +34,9 @@ private val SampleDhuhr = ScheduleItem(
     episodeId = "ep_dhuhr_20261204",
     available = true,
     bytes = 12L * 1024 * 1024,
+    observedDays = DayOfWeek.SUNDAY.bit() or DayOfWeek.TUESDAY.bit() or DayOfWeek.THURSDAY.bit(),
+    singleDailySlot = true,
+    airsToday = true,
 )
 
 private val SampleIsha = ScheduleItem(
@@ -37,34 +46,59 @@ private val SampleIsha = ScheduleItem(
     minute = 0,
     durationMin = 30,
     available = false,
+    observedDays = DayOfWeek.FRIDAY.bit(),
+    singleDailySlot = true,
+    airsToday = false,
 )
 
 internal val SampleScheduleContentState = ScheduleUiState(
     hasFeed = true,
-    dateLabel = "اليوم",
+    isCatalogMode = true,
+    dateLabel = "كل البرامج",
     dateOptions = listOf(
-        ArchiveDateOption("2026-12-04", "اليوم", selected = true),
+        ArchiveDateOption(ALL_PROGRAMS_KEY, "كل البرامج", selected = true),
+        ArchiveDateOption("2026-12-04", "اليوم", selected = false),
         ArchiveDateOption("2026-12-03", "أمس", selected = false),
         ArchiveDateOption("2026-12-02", "الأربعاء ٢ ديسمبر", selected = false),
-        ArchiveDateOption("2026-12-01", "الثلاثاء ١ ديسمبر", selected = false),
     ),
     periodGroups = listOf(
         SchedulePeriodGroup(
             period = BroadcastPeriod.FAJR_MORNING,
             items = listOf(
-                ScheduleRowItem("prog_fajr_315", SampleFajr, added = true, onAirNow = false),
+                ScheduleRowItem(
+                    key = "prog_fajr_315",
+                    item = SampleFajr,
+                    added = true,
+                    onAirNow = false,
+                    subtitle = formatItemTimeAndDuration(SampleFajr, isCatalogMode = true),
+                    daysLine = formatItemDaysLine(SampleFajr, isCatalogMode = true, hasToday = true),
+                ),
             ),
         ),
         SchedulePeriodGroup(
             period = BroadcastPeriod.NOON_ASR,
             items = listOf(
-                ScheduleRowItem("prog_dhuhr_780", SampleDhuhr, added = false, onAirNow = true),
+                ScheduleRowItem(
+                    key = "prog_dhuhr_780",
+                    item = SampleDhuhr,
+                    added = false,
+                    onAirNow = true,
+                    subtitle = formatItemTimeAndDuration(SampleDhuhr, isCatalogMode = true),
+                    daysLine = formatItemDaysLine(SampleDhuhr, isCatalogMode = true, hasToday = true),
+                ),
             ),
         ),
         SchedulePeriodGroup(
             period = BroadcastPeriod.MAGHRIB_ISHA,
             items = listOf(
-                ScheduleRowItem("prog_isha_1260", SampleIsha, added = false, onAirNow = false),
+                ScheduleRowItem(
+                    key = "prog_isha_1260",
+                    item = SampleIsha,
+                    added = false,
+                    onAirNow = false,
+                    subtitle = formatItemTimeAndDuration(SampleIsha, isCatalogMode = true),
+                    daysLine = formatItemDaysLine(SampleIsha, isCatalogMode = true, hasToday = true),
+                ),
             ),
         ),
     ),
@@ -79,12 +113,16 @@ private fun PreviewScheduleHost(state: ScheduleUiState) {
         onRefresh = {},
         onQueryChange = {},
         onSelectDate = {},
+        onSwitchToAllPrograms = {},
         onSelectItem = {},
+        onWatchByName = {},
         onCustomTime = {},
         onDismissSheet = {},
         onSaveSubscription = {},
+        onSaveWatchByName = {},
         onDownloadEpisodeNow = {},
         onToggleFolderOptions = {},
+        onToggleLockDays = {},
         onPickFolder = {},
         onResetFolder = {},
     )
@@ -121,9 +159,11 @@ fun ScheduleEmptyLightPreview() {
         PreviewScheduleHost(
             ScheduleUiState(
                 hasFeed = true,
-                dateLabel = "اليوم",
+                isCatalogMode = true,
+                dateLabel = "كل البرامج",
                 query = "برنامج غير موجود",
                 totalFilteredCount = 0,
+                canWatchByName = true,
             ),
         )
     }
@@ -133,7 +173,7 @@ fun ScheduleEmptyLightPreview() {
 @Composable
 fun ScheduleLoadingLightPreview() {
     RadioMinimalTheme(darkTheme = false) {
-        PreviewScheduleHost(ScheduleUiState(isLoading = true))
+        PreviewScheduleHost(ScheduleUiState(isLoading = true, isCatalogMode = true))
     }
 }
 
@@ -173,10 +213,14 @@ fun ScheduleSheetLightPreview() {
                     folderOk = true,
                     showFolderOptions = true,
                     downloadingNow = false,
+                    isCatalogMode = true,
+                    canLockToObservedDays = true,
+                    lockToObservedDays = false,
                 ),
                 onSaveSubscription = {},
                 onDownloadEpisodeNow = {},
                 onToggleFolderOptions = {},
+                onToggleLockDays = {},
                 onPickFolder = {},
                 onResetFolder = {},
             )

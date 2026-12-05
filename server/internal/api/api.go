@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -115,19 +116,24 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 }
 
 type scheduleProgramResp struct {
-	EpisodeID    string `json:"episodeId"`
-	ID           string `json:"id"`
-	Title        string `json:"title"`
-	AirDate      string `json:"airDate"`
-	Hour         int    `json:"hour"`
-	Minute       int    `json:"minute"`
-	DurationMin  int    `json:"durationMin"`
-	StartEpochMs int64  `json:"startEpochMs"`
-	EndEpochMs   int64  `json:"endEpochMs"`
-	Available    bool   `json:"available"`
-	Status       string `json:"status"`
-	Bytes        int64  `json:"bytes"`
-	GapSec       int    `json:"gapSec"`
+	EpisodeID        string   `json:"episodeId"`
+	ID               string   `json:"id"`
+	RadioProgrammeID string   `json:"radioProgrammeId,omitempty"`
+	Title            string   `json:"title"`
+	AirDate          string   `json:"airDate"`
+	Hour             int      `json:"hour"`
+	Minute           int      `json:"minute"`
+	DurationMin      int      `json:"durationMin"`
+	StartEpochMs     int64    `json:"startEpochMs"`
+	EndEpochMs       int64    `json:"endEpochMs"`
+	Available        bool     `json:"available"`
+	Status           string   `json:"status"`
+	Bytes            int64    `json:"bytes"`
+	GapSec           int      `json:"gapSec"`
+	ObservedDays     int      `json:"observedDays"`
+	SingleDailySlot  bool     `json:"singleDailySlot"`
+	DistinctTimes    []string `json:"distinctTimes,omitempty"`
+	AirsToday        bool     `json:"airsToday"`
 }
 
 func (s *Server) handleSchedule(w http.ResponseWriter, r *http.Request) {
@@ -141,9 +147,83 @@ func (s *Server) handleSchedule(w http.ResponseWriter, r *http.Request) {
 		dates = []string{}
 	}
 
+	now := s.Now()
+	nowMs := now.UnixMilli()
+	today := now.In(s.CairoLoc).Format("2006-01-02")
+	hasToday := slices.Contains(dates, today)
+
+	allItems, err := s.Store.AllScheduleItems(ctx, 60)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "db error")
+		return
+	}
+	slots := schedule.AggregateCatalogSlots(allItems, today)
+
 	reqDate := strings.TrimSpace(r.URL.Query().Get("date"))
+	if strings.EqualFold(reqDate, "all") {
+		latestUpdatedAt := ""
+		for _, it := range allItems {
+			if it.UpdatedAt > latestUpdatedAt {
+				latestUpdatedAt = it.UpdatedAt
+			}
+		}
+
+		out := make([]scheduleProgramResp, 0, len(slots))
+		for _, slot := range slots {
+			episodeItem := slot.Rep
+			var latestClip slicer.ClipInfo
+			for _, entry := range slot.Entries {
+				if nowMs < entry.EndEpochMs+finishGraceMs {
+					continue
+				}
+				clip, clipErr := slicer.Inspect(ctx, s.SegDir, s.Store, entry.StartEpochMs, entry.EndEpochMs)
+				if clipErr == nil && clip.Available {
+					latestClip = clip
+					episodeItem = entry
+					break
+				}
+			}
+			out = append(out, scheduleProgramResp{
+				EpisodeID:        episodeItem.EpisodeID,
+				ID:               slot.ScheduleID,
+				RadioProgrammeID: slot.RadioProgrammeID,
+				Title:            slot.Title,
+				AirDate:          episodeItem.AirDate,
+				Hour:             slot.Hour,
+				Minute:           slot.Minute,
+				DurationMin:      slot.DurationMin,
+				StartEpochMs:     episodeItem.StartEpochMs,
+				EndEpochMs:       episodeItem.EndEpochMs,
+				Available:        latestClip.Available,
+				Status:           latestClip.Status,
+				Bytes:            latestClip.Bytes,
+				GapSec:           latestClip.GapSec,
+				ObservedDays:     slot.ObservedDays,
+				SingleDailySlot:  slot.SingleDailySlot,
+				DistinctTimes:    slot.DistinctTimes,
+				AirsToday:        slot.AirsToday,
+			})
+		}
+
+		writeJSON(w, http.StatusOK, map[string]any{
+			"date":           "all",
+			"todayDate":      today,
+			"hasToday":       hasToday,
+			"updatedAt":      latestUpdatedAt,
+			"availableDates": dates,
+			"programs":       out,
+		})
+		return
+	}
+
+	slotByEpisodeID := make(map[string]schedule.CatalogSlot, len(allItems))
+	for _, sl := range slots {
+		for _, e := range sl.Entries {
+			slotByEpisodeID[e.EpisodeID] = sl
+		}
+	}
+
 	if reqDate == "" {
-		today := s.Now().In(s.CairoLoc).Format("2006-01-02")
 		reqDate = today
 		items, err := s.Store.ScheduleByDate(ctx, reqDate)
 		if err == nil && len(items) == 0 && len(dates) > 0 {
@@ -157,7 +237,6 @@ func (s *Server) handleSchedule(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	nowMs := s.Now().UnixMilli()
 	updatedAt := ""
 	out := make([]scheduleProgramResp, 0, len(items))
 	for _, it := range items {
@@ -168,25 +247,48 @@ func (s *Server) handleSchedule(w http.ResponseWriter, r *http.Request) {
 		if nowMs >= it.EndEpochMs+finishGraceMs {
 			clip, _ = slicer.Inspect(ctx, s.SegDir, s.Store, it.StartEpochMs, it.EndEpochMs)
 		}
+
+		radioID := it.RadioProgrammeID
+		observedDays := 0
+		singleDaily := false
+		var distinctTimes []string
+		airsToday := it.AirDate == today
+		if sl, ok := slotByEpisodeID[it.EpisodeID]; ok {
+			if radioID == "" {
+				radioID = sl.RadioProgrammeID
+			}
+			observedDays = sl.ObservedDays
+			singleDaily = sl.SingleDailySlot
+			distinctTimes = sl.DistinctTimes
+			airsToday = sl.AirsToday
+		}
+
 		out = append(out, scheduleProgramResp{
-			EpisodeID:    it.EpisodeID,
-			ID:           it.ScheduleID,
-			Title:        it.Title,
-			AirDate:      it.AirDate,
-			Hour:         it.Hour,
-			Minute:       it.Minute,
-			DurationMin:  it.DurationMin,
-			StartEpochMs: it.StartEpochMs,
-			EndEpochMs:   it.EndEpochMs,
-			Available:    clip.Available,
-			Status:       clip.Status,
-			Bytes:        clip.Bytes,
-			GapSec:       clip.GapSec,
+			EpisodeID:        it.EpisodeID,
+			ID:               it.ScheduleID,
+			RadioProgrammeID: radioID,
+			Title:            it.Title,
+			AirDate:          it.AirDate,
+			Hour:             it.Hour,
+			Minute:           it.Minute,
+			DurationMin:      it.DurationMin,
+			StartEpochMs:     it.StartEpochMs,
+			EndEpochMs:       it.EndEpochMs,
+			Available:        clip.Available,
+			Status:           clip.Status,
+			Bytes:            clip.Bytes,
+			GapSec:           clip.GapSec,
+			ObservedDays:     observedDays,
+			SingleDailySlot:  singleDaily,
+			DistinctTimes:    distinctTimes,
+			AirsToday:        airsToday,
 		})
 	}
 
 	writeJSON(w, http.StatusOK, map[string]any{
 		"date":           reqDate,
+		"todayDate":      today,
+		"hasToday":       hasToday,
 		"updatedAt":      updatedAt,
 		"availableDates": dates,
 		"programs":       out,
@@ -196,27 +298,45 @@ func (s *Server) handleSchedule(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleEpisodes(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	q := r.URL.Query()
+	radioProgrammeID := strings.TrimSpace(q.Get("radioProgrammeId"))
 	scheduleID := strings.TrimSpace(q.Get("scheduleId"))
 	title := strings.TrimSpace(q.Get("title"))
 	slotMin := parseIntParam(q.Get("slotMinutes"), -1, -1, 1439)
+	singleDailyParam := strings.TrimSpace(q.Get("singleDailySlot"))
+	singleDailySlot := singleDailyParam == "true" || singleDailyParam == "1"
 	days := parseIntParam(q.Get("days"), 30, 1, 60)
 	leadMin := parseIntParam(q.Get("leadMin"), 1, 0, 15)
 	trailMin := parseIntParam(q.Get("trailMin"), 2, 0, 30)
 
 	now := s.Now()
 	nowMs := now.UnixMilli()
+	today := now.In(s.CairoLoc).Format("2006-01-02")
 	sinceMs := now.AddDate(0, 0, -days).UnixMilli()
 
-	items, err := s.Store.RecentItemsByScheduleOrTitle(ctx, scheduleID, title, sinceMs)
+	items, err := s.Store.CandidateEpisodes(ctx, radioProgrammeID, scheduleID, title, sinceMs)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "db error")
 		return
 	}
 
+	countByDate := make(map[string]int, len(items))
+	maxCountPerDate := 0
+	for _, it := range items {
+		countByDate[it.AirDate]++
+		if countByDate[it.AirDate] > maxCountPerDate {
+			maxCountPerDate = countByDate[it.AirDate]
+		}
+	}
+	inferredSingleDaily := maxCountPerDate <= 1
+
 	out := make([]scheduleProgramResp, 0)
 	for _, it := range items {
-		if slotMin >= 0 && schedule.CircularMinuteDiff(slotMin, it.StartMinutes) > schedule.MaxSlotDriftMin {
-			continue
+		if slotMin >= 0 {
+			withinDrift := schedule.CircularMinuteDiff(slotMin, it.StartMinutes) <= schedule.MaxSlotDriftMin
+			allowSingleDailyShift := singleDailySlot && countByDate[it.AirDate] == 1
+			if !withinDrift && !allowSingleDailyShift {
+				continue
+			}
 		}
 		fromMs := it.StartEpochMs - int64(leadMin)*60_000
 		toMs := it.EndEpochMs + int64(trailMin)*60_000
@@ -228,19 +348,22 @@ func (s *Server) handleEpisodes(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		out = append(out, scheduleProgramResp{
-			EpisodeID:    it.EpisodeID,
-			ID:           it.ScheduleID,
-			Title:        it.Title,
-			AirDate:      it.AirDate,
-			Hour:         it.Hour,
-			Minute:       it.Minute,
-			DurationMin:  it.DurationMin,
-			StartEpochMs: fromMs,
-			EndEpochMs:   toMs,
-			Available:    true,
-			Status:       clip.Status,
-			Bytes:        clip.Bytes,
-			GapSec:       clip.GapSec,
+			EpisodeID:        it.EpisodeID,
+			ID:               it.ScheduleID,
+			RadioProgrammeID: it.RadioProgrammeID,
+			Title:            it.Title,
+			AirDate:          it.AirDate,
+			Hour:             it.Hour,
+			Minute:           it.Minute,
+			DurationMin:      it.DurationMin,
+			StartEpochMs:     fromMs,
+			EndEpochMs:       toMs,
+			Available:        true,
+			Status:           clip.Status,
+			Bytes:            clip.Bytes,
+			GapSec:           clip.GapSec,
+			SingleDailySlot:  inferredSingleDaily,
+			AirsToday:        it.AirDate == today,
 		})
 	}
 

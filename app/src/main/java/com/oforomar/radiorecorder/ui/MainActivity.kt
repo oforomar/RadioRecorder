@@ -120,7 +120,10 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        lifecycleScope.launch(Dispatchers.IO) { ScheduleSync.loadCached(applicationContext) }
+        lifecycleScope.launch(Dispatchers.IO) {
+            ScheduleSync.loadCached(applicationContext)
+            ScheduleSync.loadCachedCatalog(applicationContext)
+        }
         enableEdgeToEdge()
         readIntent(intent)
         setContent {

@@ -6,6 +6,7 @@ import com.oforomar.radiorecorder.model.RecStatus
 import com.oforomar.radiorecorder.model.Recording
 import com.oforomar.radiorecorder.model.ScheduleItem
 import com.oforomar.radiorecorder.model.ServerEpisode
+import com.oforomar.radiorecorder.model.bit
 import com.oforomar.radiorecorder.record.Folders
 import com.oforomar.radiorecorder.record.MediaFiles
 import com.oforomar.radiorecorder.record.Notifier
@@ -64,33 +65,41 @@ object EpisodeSync {
             var downloaded = 0
             var firstError: Throwable? = null
             try {
-                // Keep displayed times fresh for schedule-backed programs.
+                // Keep displayed times and catalog metadata fresh for schedule-backed programs.
                 ScheduleSync.refresh(appCtx).onFailure { if (firstError == null) firstError = it }
+                ScheduleSync.refreshCatalog(appCtx)
 
                 val enabled = Repo.programs.value.filter { it.enabled }
                 val lead = Repo.leadMin
                 val trail = Repo.trailMin
                 val nowMs = System.currentTimeMillis()
 
-                for (p in enabled) {
-                    if (p.scheduleId.isNotEmpty()) {
+                for (originalProgram in enabled) {
+                    var p = originalProgram
+                    if (p.isSynced) {
                         val episodesRes = runCatching {
                             ServerClient.fetchEpisodes(
                                 scheduleId = p.scheduleId,
                                 title = p.name,
-                                slotMinutes = if (p.slotMinutes >= 0) p.slotMinutes else p.hour * 60 + p.minute,
+                                slotMinutes = if (p.awaitingSchedule) -1 else if (p.slotMinutes >= 0) p.slotMinutes else p.hour * 60 + p.minute,
                                 days = AUTO_SYNC_DAYS,
                                 leadMin = lead,
                                 trailMin = trail,
+                                radioProgrammeId = p.radioProgrammeId,
+                                singleDailySlot = p.singleDailySlot,
                             )
                         }
                         if (episodesRes.isFailure) {
                             if (firstError == null) firstError = episodesRes.exceptionOrNull()
                             continue
                         }
+                        val remoteEpisodes = episodesRes.getOrThrow()
+                        resolveAwaitingFromEpisodes(p, remoteEpisodes)?.let { resolved ->
+                            p = Repo.upsert(resolved)
+                        }
                         val pending = selectPendingScheduleEpisodes(
                             program = p,
-                            remoteEpisodes = episodesRes.getOrThrow(),
+                            remoteEpisodes = remoteEpisodes,
                             existingRecordings = Repo.recordings.value,
                             dismissedIds = Repo.dismissedRemotes(),
                             maxPerSync = MAX_AUTO_PER_PROGRAM,
@@ -349,6 +358,30 @@ object EpisodeSync {
 
     // ---------- pure testable planning helpers ----------
 
+    internal fun resolveAwaitingFromEpisodes(
+        program: Program,
+        remoteEpisodes: List<ServerEpisode>,
+    ): Program? {
+        if (!program.awaitingSchedule || remoteEpisodes.isEmpty()) return null
+        val latest = remoteEpisodes.maxByOrNull { it.startEpochMs } ?: return null
+        var observed = program.observedDays
+        for (ep in remoteEpisodes) {
+            val d = runCatching { LocalDate.parse(ep.airDate) }.getOrNull() ?: continue
+            observed = observed or d.dayOfWeek.bit()
+        }
+        return program.copy(
+            hour = latest.hour,
+            minute = latest.minute,
+            durationMin = latest.durationMin,
+            scheduleId = latest.scheduleId.ifEmpty { program.scheduleId },
+            radioProgrammeId = latest.radioProgrammeId.ifEmpty { program.radioProgrammeId },
+            slotMinutes = latest.hour * 60 + latest.minute,
+            singleDailySlot = latest.singleDailySlot || program.singleDailySlot,
+            observedDays = observed,
+            awaitingSchedule = false,
+        )
+    }
+
     internal fun selectPendingScheduleEpisodes(
         program: Program,
         remoteEpisodes: List<ServerEpisode>,
@@ -356,7 +389,7 @@ object EpisodeSync {
         dismissedIds: Set<String>,
         maxPerSync: Int = MAX_AUTO_PER_PROGRAM,
     ): List<ServerEpisode> {
-        if (!program.enabled) return emptyList()
+        if (!program.enabled || program.awaitingSchedule) return emptyList()
         return remoteEpisodes.asSequence()
             .filter { ep ->
                 val date = runCatching { LocalDate.parse(ep.airDate) }.getOrNull() ?: return@filter false
