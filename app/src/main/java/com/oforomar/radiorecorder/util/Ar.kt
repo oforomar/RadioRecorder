@@ -100,6 +100,10 @@ object Ar {
         return "${dayName(d.dayOfWeek)} ${num(d.dayOfMonth)} ${months[d.monthValue - 1]} ${num(d.year)}"
     }
 
+    /** "السبت ١٨ أكتوبر" */
+    fun shortDate(d: LocalDate): String =
+        "${dayName(d.dayOfWeek)} ${num(d.dayOfMonth)} ${months[d.monthValue - 1]}"
+
     fun size(bytes: Long): String {
         val mb = bytes / (1024.0 * 1024.0)
         return if (mb < 1) "أقل من ١ م.ب" else digits(String.format(Locale.US, "%.0f", mb)) + " م.ب"

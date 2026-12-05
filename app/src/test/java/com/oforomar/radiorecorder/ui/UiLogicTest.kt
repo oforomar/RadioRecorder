@@ -1,0 +1,88 @@
+package com.oforomar.radiorecorder.ui
+
+import com.oforomar.radiorecorder.model.Program
+import com.oforomar.radiorecorder.model.ScheduleItem
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.time.LocalDate
+
+class UiLogicTest {
+
+    @Test
+    fun sortProgramsForHomeOrdersEnabledChronologicallyThenPaused() {
+        val pausedEarly = Program(id = 1, name = "متوقف", hour = 6, minute = 0, durationMin = 30, enabled = false)
+        val evening = Program(id = 2, name = "مسائي", hour = 21, minute = 0, durationMin = 30, enabled = true)
+        val morning = Program(id = 3, name = "صباحي", hour = 8, minute = 30, durationMin = 30, enabled = true)
+        val pausedLate = Program(id = 4, name = "متوقف ليلي", hour = 22, minute = 0, durationMin = 30, enabled = false)
+
+        val sorted = sortProgramsForHome(listOf(pausedLate, evening, pausedEarly, morning))
+
+        assertEquals(listOf(3L, 2L, 1L, 4L), sorted.map { it.id })
+    }
+
+    @Test
+    fun playerSeekAndSpeedHelpersWorkAcrossBounds() {
+        assertEquals(0, clampSeekPosition(positionMs = 5_000, deltaMs = -15_000, durationMs = 60_000))
+        assertEquals(20_000, clampSeekPosition(positionMs = 5_000, deltaMs = 15_000, durationMs = 60_000))
+        assertEquals(60_000, clampSeekPosition(positionMs = 55_000, deltaMs = 15_000, durationMs = 60_000))
+        assertEquals(0, clampSeekPosition(positionMs = 10_000, deltaMs = 15_000, durationMs = 0))
+
+        assertEquals(1.25f, nextPlaybackSpeed(1f), 0.001f)
+        assertEquals(1.5f, nextPlaybackSpeed(1.25f), 0.001f)
+        assertEquals(1f, nextPlaybackSpeed(1.5f), 0.001f)
+
+        assertEquals("١×", formatPlaybackSpeed(1f))
+        assertEquals("١.٢٥×", formatPlaybackSpeed(1.25f))
+        assertEquals("١.٥×", formatPlaybackSpeed(1.5f))
+    }
+
+    @Test
+    fun serverUrlValidationAndPaddingPreviewWork() {
+        assertTrue(isValidServerUrl("https://radio.omarhomelab.uk"))
+        assertTrue(isValidServerUrl("http://localhost:8080"))
+        assertTrue(isValidServerUrl("http://192.168.1.5:8080/api"))
+        assertFalse(isValidServerUrl(""))
+        assertFalse(isValidServerUrl("ftp://radio.omarhomelab.uk"))
+        assertFalse(isValidServerUrl("https://radio.omarhomelab.uk/has space"))
+        assertFalse(isValidServerUrl("https://notadomain"))
+
+        val preview = formatPaddingPreview(leadMin = 2, trailMin = 3)
+        assertTrue(preview.contains("٨:٥٨ م"))
+        assertTrue(preview.contains("٩:٣٣ م"))
+    }
+
+    @Test
+    fun schedulePeriodsOnAirAndArchiveDatesFormatCorrectly() {
+        assertEquals(BroadcastPeriod.FAJR_MORNING, periodForHour(5))
+        assertEquals(BroadcastPeriod.NOON_ASR, periodForHour(14))
+        assertEquals(BroadcastPeriod.MAGHRIB_ISHA, periodForHour(20))
+        assertEquals(BroadcastPeriod.NIGHT, periodForHour(23))
+        assertEquals(BroadcastPeriod.NIGHT, periodForHour(2))
+
+        val items = listOf(
+            ScheduleItem(id = "a", title = "فجر", hour = 5, minute = 0, durationMin = 30),
+            ScheduleItem(id = "b", title = "عشاء", hour = 20, minute = 0, durationMin = 45),
+            ScheduleItem(id = "c", title = "سحر", hour = 23, minute = 30, durationMin = 60),
+        )
+        val grouped = groupItemsByPeriod(items)
+        assertEquals(
+            listOf(BroadcastPeriod.FAJR_MORNING, BroadcastPeriod.MAGHRIB_ISHA, BroadcastPeriod.NIGHT),
+            grouped.map { it.first },
+        )
+
+        assertTrue(isItemOnAirNow(items[0], nowMinutesCairo = 5 * 60 + 15, isToday = true))
+        assertFalse(isItemOnAirNow(items[0], nowMinutesCairo = 5 * 60 + 30, isToday = true))
+        assertFalse(isItemOnAirNow(items[0], nowMinutesCairo = 5 * 60 + 15, isToday = false))
+        // Midnight wrap: 23:30 + 60m -> active at 00:15
+        assertTrue(isItemOnAirNow(items[2], nowMinutesCairo = 15, isToday = true))
+        assertFalse(isItemOnAirNow(items[2], nowMinutesCairo = 30, isToday = true))
+
+        val today = LocalDate.of(2026, 12, 4)
+        assertEquals("اليوم", formatArchiveDateChip("2026-12-04", today))
+        assertEquals("أمس", formatArchiveDateChip("2026-12-03", today))
+        assertEquals("الأربعاء ٢ ديسمبر", formatArchiveDateChip("2026-12-02", today))
+        assertEquals("٢٠٢٦-٩٩", formatArchiveDateChip("2026-99", today))
+    }
+}

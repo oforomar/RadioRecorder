@@ -2,12 +2,23 @@ package com.oforomar.radiorecorder.ui
 
 import android.app.Application
 import android.content.Intent
+import android.graphics.Color
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
@@ -54,9 +65,26 @@ sealed interface Screen {
     }
 }
 
-private val ScreenSaver = Saver<Screen, String>(
-    save = { it.toSavedKey() },
-    restore = { Screen.fromSavedKey(it) },
+internal fun pushScreen(stack: List<Screen>, target: Screen): List<Screen> {
+    if (stack.lastOrNull() == target) return stack
+    return if (target == Screen.Home) listOf(Screen.Home) else stack + target
+}
+
+internal fun popScreen(stack: List<Screen>): List<Screen> =
+    if (stack.size > 1) stack.dropLast(1) else listOf(Screen.Home)
+
+internal fun serializeBackStack(stack: List<Screen>): String =
+    stack.ifEmpty { listOf(Screen.Home) }.joinToString("|") { it.toSavedKey() }
+
+internal fun deserializeBackStack(saved: String): List<Screen> {
+    if (saved.isBlank()) return listOf(Screen.Home)
+    val parsed = saved.split("|").map { Screen.fromSavedKey(it) }
+    return if (parsed.firstOrNull() == Screen.Home) parsed else listOf(Screen.Home) + parsed
+}
+
+private val BackStackSaver = Saver<List<Screen>, String>(
+    save = { serializeBackStack(it) },
+    restore = { deserializeBackStack(it) },
 )
 
 /** Keeps recording playback alive across screen rotation and dark-mode changes. */
@@ -80,7 +108,15 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         readIntent(intent)
         setContent {
-            RadioTheme {
+            val darkTheme = isSystemInDarkTheme()
+            DisposableEffect(darkTheme) {
+                enableEdgeToEdge(
+                    statusBarStyle = SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT) { darkTheme },
+                    navigationBarStyle = SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT) { darkTheme },
+                )
+                onDispose {}
+            }
+            RadioTheme(darkTheme = darkTheme) {
                 AppRoot(
                     openProgram = openProgram,
                     resumeTick = resumeTick.intValue,
@@ -112,37 +148,74 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 private fun AppRoot(openProgram: MutableState<Long?>, resumeTick: Int, player: Player) {
-    var screen by rememberSaveable(stateSaver = ScreenSaver) { mutableStateOf<Screen>(Screen.Home) }
+    var backStack by rememberSaveable(stateSaver = BackStackSaver) { mutableStateOf(listOf<Screen>(Screen.Home)) }
+    val currentScreen = backStack.lastOrNull() ?: Screen.Home
+    var lastDepth by rememberSaveable { mutableIntStateOf(1) }
+
+    fun navigate(target: Screen) {
+        lastDepth = backStack.size
+        backStack = pushScreen(backStack, target)
+    }
+
+    fun goBack() {
+        lastDepth = backStack.size
+        backStack = popScreen(backStack)
+    }
+
+    fun returnHome() {
+        lastDepth = backStack.size
+        backStack = listOf(Screen.Home)
+    }
 
     LaunchedEffect(openProgram.value) {
         openProgram.value?.let {
-            screen = Screen.Recordings(it)
+            lastDepth = backStack.size
+            backStack = listOf(Screen.Home, Screen.Recordings(it))
             openProgram.value = null
         }
     }
-    LaunchedEffect(screen) {
-        if (screen !is Screen.Recordings) player.release()
+    LaunchedEffect(currentScreen) {
+        if (currentScreen !is Screen.Recordings) player.release()
     }
-    BackHandler(enabled = screen != Screen.Home) { screen = Screen.Home }
+    BackHandler(enabled = backStack.size > 1) { goBack() }
 
-    when (val s = screen) {
-        Screen.Home -> HomeScreen(
-            resumeTick = resumeTick,
-            onAdd = { screen = Screen.PickSchedule },
-            onEdit = { screen = Screen.Edit(it) },
-            onRecordings = { screen = Screen.Recordings(it) },
-            onSettings = { screen = Screen.Settings },
-        )
-        Screen.PickSchedule -> SchedulePickerScreen(
-            onDone = { screen = Screen.Home },
-            onCustomTime = { screen = Screen.Edit(null) },
-        )
-        is Screen.Edit -> EditorScreen(programId = s.programId, onDone = { screen = Screen.Home })
-        is Screen.Recordings -> RecordingsScreen(
-            programId = s.programId,
-            player = player,
-            onBack = { screen = Screen.Home },
-        )
-        Screen.Settings -> SettingsScreen(onBack = { screen = Screen.Home })
+    val forward = backStack.size >= lastDepth
+
+    AnimatedContent(
+        targetState = currentScreen,
+        transitionSpec = {
+            // RTL direction: pushing enters from left (-x), popping enters from right (+x).
+            val enterOffset: (Int) -> Int = { width -> if (forward) -width / 6 else width / 6 }
+            val exitOffset: (Int) -> Int = { width -> if (forward) width / 8 else -width / 8 }
+            (slideInHorizontally(tween(220), enterOffset) + fadeIn(tween(200)))
+                .togetherWith(slideOutHorizontally(tween(200), exitOffset) + fadeOut(tween(160)))
+        },
+        label = "screen_transition",
+    ) { screen ->
+        when (screen) {
+            Screen.Home -> HomeScreen(
+                resumeTick = resumeTick,
+                onAdd = { navigate(Screen.PickSchedule) },
+                onEdit = { navigate(Screen.Edit(it)) },
+                onRecordings = { navigate(Screen.Recordings(it)) },
+                onSettings = { navigate(Screen.Settings) },
+            )
+            Screen.PickSchedule -> SchedulePickerScreen(
+                onBack = { goBack() },
+                onDone = { returnHome() },
+                onCustomTime = { navigate(Screen.Edit(null)) },
+            )
+            is Screen.Edit -> EditorScreen(
+                programId = screen.programId,
+                onBack = { goBack() },
+                onSaved = { returnHome() },
+            )
+            is Screen.Recordings -> RecordingsScreen(
+                programId = screen.programId,
+                player = player,
+                onBack = { goBack() },
+            )
+            Screen.Settings -> SettingsScreen(onBack = { goBack() })
+        }
     }
 }
