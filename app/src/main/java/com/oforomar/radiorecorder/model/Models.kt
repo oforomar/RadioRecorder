@@ -35,6 +35,8 @@ data class Program(
     val singleDailySlot: Boolean = false,
     /** True when added by name while absent from the schedule; sync locks onto it once it appears. */
     val awaitingSchedule: Boolean = false,
+    /** Epoch millis when the user added this program; auto-sync ignores older episodes. */
+    val addedAt: Long = 0L,
 ) {
     val isSynced: Boolean
         get() = scheduleId.isNotEmpty() || radioProgrammeId.isNotEmpty() || awaitingSchedule
@@ -85,6 +87,7 @@ data class Program(
         .put("confirmedDate", confirmedDate)
         .put("singleDailySlot", singleDailySlot)
         .put("awaitingSchedule", awaitingSchedule)
+        .put("addedAt", addedAt)
 
     companion object {
         fun fromJson(o: JSONObject) = Program(
@@ -104,6 +107,7 @@ data class Program(
             confirmedDate = o.optString("confirmedDate", ""),
             singleDailySlot = o.optBoolean("singleDailySlot", false),
             awaitingSchedule = o.optBoolean("awaitingSchedule", false),
+            addedAt = o.optLong("addedAt", 0L),
         )
     }
 }

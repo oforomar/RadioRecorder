@@ -85,6 +85,11 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
             syncStatus = HomeSyncStatus(
                 syncing = syncState.syncing,
                 currentTitle = syncState.currentTitle,
+                downloadedCount = syncState.downloadedCount,
+                totalToDownload = syncState.totalToDownload,
+                progressFraction = syncState.progressFraction,
+                downloadedBytes = syncState.currentBytes,
+                totalBytes = syncState.currentTotalBytes,
             ),
             needsToken = Repo.apiToken.isBlank(),
             checkingServer = extras.checkingServer,
@@ -123,11 +128,15 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         }
         viewModelScope.launch {
             errorMessage.value = null
-            val res = EpisodeSync.syncAll(getApplication())
+            val res = EpisodeSync.syncAll(getApplication(), force = true)
+            val wasCancelled = EpisodeSync.state.value.cancelled
             res.fold(
                 onSuccess = { n ->
-                    val msg = if (n > 0) "تم تحميل ${Ar.num(n)} حلقات جديدة ✓"
-                    else "كل الحلقات محدّثة بالفعل ✓"
+                    val msg = when {
+                        n > 0 -> "تم تحميل ${Ar.num(n)} حلقات جديدة ✓"
+                        wasCancelled -> "تم إيقاف المزامنة"
+                        else -> "كل الحلقات محدّثة بالفعل ✓"
+                    }
                     _events.tryEmit(msg)
                 },
                 onFailure = { e ->
@@ -137,6 +146,10 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                 },
             )
         }
+    }
+
+    fun cancelSync() {
+        EpisodeSync.cancelSync()
     }
 
     fun dismissError() {

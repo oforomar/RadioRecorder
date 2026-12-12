@@ -168,6 +168,26 @@ func (s *Server) handleSchedule(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 
+		var minFrom, maxTo int64
+		for _, slot := range slots {
+			for _, entry := range slot.Entries {
+				if nowMs < entry.EndEpochMs+finishGraceMs {
+					continue
+				}
+				if minFrom == 0 || entry.StartEpochMs < minFrom {
+					minFrom = entry.StartEpochMs
+				}
+				if entry.EndEpochMs > maxTo {
+					maxTo = entry.EndEpochMs
+				}
+			}
+		}
+		insp, inspErr := slicer.NewInspector(ctx, s.SegDir, s.Store, minFrom, maxTo)
+		if inspErr != nil {
+			writeError(w, http.StatusInternalServerError, "inspect error")
+			return
+		}
+
 		out := make([]scheduleProgramResp, 0, len(slots))
 		for _, slot := range slots {
 			episodeItem := slot.Rep
@@ -176,8 +196,8 @@ func (s *Server) handleSchedule(w http.ResponseWriter, r *http.Request) {
 				if nowMs < entry.EndEpochMs+finishGraceMs {
 					continue
 				}
-				clip, clipErr := slicer.Inspect(ctx, s.SegDir, s.Store, entry.StartEpochMs, entry.EndEpochMs)
-				if clipErr == nil && clip.Available {
+				clip := insp.Inspect(ctx, entry.StartEpochMs, entry.EndEpochMs)
+				if clip.Available {
 					latestClip = clip
 					episodeItem = entry
 					break
@@ -237,6 +257,24 @@ func (s *Server) handleSchedule(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	var minFrom, maxTo int64
+	for _, it := range items {
+		if nowMs < it.EndEpochMs+finishGraceMs {
+			continue
+		}
+		if minFrom == 0 || it.StartEpochMs < minFrom {
+			minFrom = it.StartEpochMs
+		}
+		if it.EndEpochMs > maxTo {
+			maxTo = it.EndEpochMs
+		}
+	}
+	insp, inspErr := slicer.NewInspector(ctx, s.SegDir, s.Store, minFrom, maxTo)
+	if inspErr != nil {
+		writeError(w, http.StatusInternalServerError, "inspect error")
+		return
+	}
+
 	updatedAt := ""
 	out := make([]scheduleProgramResp, 0, len(items))
 	for _, it := range items {
@@ -245,7 +283,7 @@ func (s *Server) handleSchedule(w http.ResponseWriter, r *http.Request) {
 		}
 		var clip slicer.ClipInfo
 		if nowMs >= it.EndEpochMs+finishGraceMs {
-			clip, _ = slicer.Inspect(ctx, s.SegDir, s.Store, it.StartEpochMs, it.EndEpochMs)
+			clip = insp.Inspect(ctx, it.StartEpochMs, it.EndEpochMs)
 		}
 
 		radioID := it.RadioProgrammeID
@@ -329,7 +367,13 @@ func (s *Server) handleEpisodes(w http.ResponseWriter, r *http.Request) {
 	}
 	inferredSingleDaily := maxCountPerDate <= 1
 
-	out := make([]scheduleProgramResp, 0)
+	type candidateWindow struct {
+		item   store.ScheduleItem
+		fromMs int64
+		toMs   int64
+	}
+	windows := make([]candidateWindow, 0, len(items))
+	var minFrom, maxTo int64
 	for _, it := range items {
 		if slotMin >= 0 {
 			withinDrift := schedule.CircularMinuteDiff(slotMin, it.StartMinutes) <= schedule.MaxSlotDriftMin
@@ -343,10 +387,28 @@ func (s *Server) handleEpisodes(w http.ResponseWriter, r *http.Request) {
 		if nowMs < toMs+finishGraceMs {
 			continue
 		}
-		clip, err := slicer.Inspect(ctx, s.SegDir, s.Store, fromMs, toMs)
-		if err != nil || !clip.Available {
+		if minFrom == 0 || fromMs < minFrom {
+			minFrom = fromMs
+		}
+		if toMs > maxTo {
+			maxTo = toMs
+		}
+		windows = append(windows, candidateWindow{item: it, fromMs: fromMs, toMs: toMs})
+	}
+
+	insp, inspErr := slicer.NewInspector(ctx, s.SegDir, s.Store, minFrom, maxTo)
+	if inspErr != nil {
+		writeError(w, http.StatusInternalServerError, "inspect error")
+		return
+	}
+
+	out := make([]scheduleProgramResp, 0, len(windows))
+	for _, wnd := range windows {
+		clip := insp.Inspect(ctx, wnd.fromMs, wnd.toMs)
+		if !clip.Available {
 			continue
 		}
+		it := wnd.item
 		out = append(out, scheduleProgramResp{
 			EpisodeID:        it.EpisodeID,
 			ID:               it.ScheduleID,
@@ -356,8 +418,8 @@ func (s *Server) handleEpisodes(w http.ResponseWriter, r *http.Request) {
 			Hour:             it.Hour,
 			Minute:           it.Minute,
 			DurationMin:      it.DurationMin,
-			StartEpochMs:     fromMs,
-			EndEpochMs:       toMs,
+			StartEpochMs:     wnd.fromMs,
+			EndEpochMs:       wnd.toMs,
 			Available:        true,
 			Status:           clip.Status,
 			Bytes:            clip.Bytes,
@@ -452,6 +514,7 @@ func (s *Server) serveWindow(ctx context.Context, w http.ResponseWriter, r *http
 	defer reader.Close()
 
 	w.Header().Set("Content-Type", "audio/mpeg")
+	w.Header().Set("Cache-Control", "no-transform")
 	w.Header().Set("X-Recording-Status", info.Status)
 	w.Header().Set("X-Recording-Gap-Sec", strconv.Itoa(info.GapSec))
 	modTime := time.UnixMilli(toMs).UTC()

@@ -1,11 +1,13 @@
 package store
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -419,54 +421,90 @@ func (s *Store) AddGap(ctx context.Context, startMs, endMs int64, reason string)
 	return err
 }
 
-// OverlapGapSeconds returns total outage seconds logged in stream_gaps overlapping [fromMs, toMs].
-func (s *Store) OverlapGapSeconds(ctx context.Context, fromMs, toMs int64) (int, error) {
+// GapsInRange returns all logged stream_gaps overlapping [fromMs, toMs), ordered by start_epoch_ms ASC.
+func (s *Store) GapsInRange(ctx context.Context, fromMs, toMs int64) ([]Gap, error) {
 	if toMs <= fromMs {
-		return 0, nil
+		return nil, nil
 	}
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT start_epoch_ms, end_epoch_ms
+		SELECT start_epoch_ms, end_epoch_ms, reason
 		FROM stream_gaps
 		WHERE end_epoch_ms > ? AND start_epoch_ms < ?
 		ORDER BY start_epoch_ms ASC
 	`, fromMs, toMs)
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
 	defer rows.Close()
 
-	var totalMs int64
-	var curStart, curEnd int64
-	have := false
+	var gaps []Gap
 	for rows.Next() {
-		var gs, ge int64
-		if err := rows.Scan(&gs, &ge); err != nil {
-			return 0, err
+		var g Gap
+		if err := rows.Scan(&g.StartEpochMs, &g.EndEpochMs, &g.Reason); err != nil {
+			return nil, err
 		}
+		gaps = append(gaps, g)
+	}
+	return gaps, rows.Err()
+}
+
+// OverlapGapSecondsFromSlice merges overlapping gaps clipped to [fromMs, toMs) in memory.
+func OverlapGapSecondsFromSlice(gaps []Gap, fromMs, toMs int64) int {
+	if toMs <= fromMs || len(gaps) == 0 {
+		return 0
+	}
+	type interval struct {
+		s, e int64
+	}
+	var clipped []interval
+	for _, g := range gaps {
+		if g.EndEpochMs <= fromMs || g.StartEpochMs >= toMs {
+			continue
+		}
+		gs := g.StartEpochMs
+		ge := g.EndEpochMs
 		if gs < fromMs {
 			gs = fromMs
 		}
 		if ge > toMs {
 			ge = toMs
 		}
-		if ge <= gs {
-			continue
+		if ge > gs {
+			clipped = append(clipped, interval{s: gs, e: ge})
 		}
-		if !have {
-			curStart, curEnd, have = gs, ge, true
-		} else if gs <= curEnd {
-			if ge > curEnd {
-				curEnd = ge
+	}
+	if len(clipped) == 0 {
+		return 0
+	}
+	slices.SortFunc(clipped, func(a, b interval) int {
+		if a.s != b.s {
+			return cmp.Compare(a.s, b.s)
+		}
+		return cmp.Compare(a.e, b.e)
+	})
+	var totalMs int64
+	curStart, curEnd := clipped[0].s, clipped[0].e
+	for _, c := range clipped[1:] {
+		if c.s <= curEnd {
+			if c.e > curEnd {
+				curEnd = c.e
 			}
 		} else {
 			totalMs += curEnd - curStart
-			curStart, curEnd = gs, ge
+			curStart, curEnd = c.s, c.e
 		}
 	}
-	if have {
-		totalMs += curEnd - curStart
+	totalMs += curEnd - curStart
+	return int(totalMs / 1000)
+}
+
+// OverlapGapSeconds returns total outage seconds logged in stream_gaps overlapping [fromMs, toMs].
+func (s *Store) OverlapGapSeconds(ctx context.Context, fromMs, toMs int64) (int, error) {
+	gaps, err := s.GapsInRange(ctx, fromMs, toMs)
+	if err != nil {
+		return 0, err
 	}
-	return int(totalMs / 1000), rows.Err()
+	return OverlapGapSecondsFromSlice(gaps, fromMs, toMs), nil
 }
 
 // PruneOlderThan removes schedule items and gaps older than cutoff.

@@ -5,8 +5,12 @@ import com.oforomar.radiorecorder.model.ALL_DAYS
 import com.oforomar.radiorecorder.model.Program
 import com.oforomar.radiorecorder.model.ScheduleItem
 import com.oforomar.radiorecorder.model.bit
+import com.oforomar.radiorecorder.ui.screens.home.HomeSyncStatus
 import com.oforomar.radiorecorder.ui.screens.home.formatHomeCardStatus
+import com.oforomar.radiorecorder.ui.screens.home.formatSyncProgressDetail
 import com.oforomar.radiorecorder.ui.screens.home.sortProgramsForHome
+import com.oforomar.radiorecorder.ui.screens.recordings.EpisodeDownloadUi
+import com.oforomar.radiorecorder.ui.screens.recordings.formatEpisodeDownloadLabel
 import com.oforomar.radiorecorder.ui.screens.schedule.ALL_PROGRAMS_KEY
 import com.oforomar.radiorecorder.ui.screens.schedule.BroadcastPeriod
 import com.oforomar.radiorecorder.ui.screens.schedule.formatArchiveDateChip
@@ -145,5 +149,48 @@ class UiLogicTest {
         val dailyItem = multiTime.copy(observedDays = ALL_DAYS, airsToday = true)
         assertEquals("كل يوم", formatItemDaysLine(dailyItem, isCatalogMode = true, hasToday = true))
         assertNull(formatItemDaysLine(dailyItem, isCatalogMode = false, hasToday = true))
+    }
+
+    @Test
+    fun downloadProgressFormattingProducesArabicLabels() {
+        assertEquals("في قائمة الانتظار…", formatEpisodeDownloadLabel(EpisodeDownloadUi(queued = true)))
+        assertEquals("جارٍ بدء التحميل…", formatEpisodeDownloadLabel(EpisodeDownloadUi()))
+        assertEquals(
+            "جارٍ التحميل · ٤٥٪ (٩.٠ / ٢٠.٠ م.ب)",
+            formatEpisodeDownloadLabel(
+                EpisodeDownloadUi(
+                    progressFraction = 0.45f,
+                    downloadedBytes = 9L * 1_048_576,
+                    totalBytes = 20L * 1_048_576,
+                ),
+            ),
+        )
+        assertEquals(
+            "جارٍ التحميل · ٣ م.ب",
+            formatEpisodeDownloadLabel(EpisodeDownloadUi(downloadedBytes = 3L * 1_048_576, totalBytes = -1L)),
+        )
+
+        assertNull(formatSyncProgressDetail(HomeSyncStatus(syncing = true)))
+        assertEquals(
+            "٣.٢ م.ب",
+            formatSyncProgressDetail(
+                HomeSyncStatus(
+                    syncing = true,
+                    downloadedBytes = (3.2 * 1_048_576).toLong(),
+                    totalBytes = -1L,
+                ),
+            ),
+        )
+        assertEquals(
+            "٤٥٪ · ٩.٠ / ٢٠.٠ م.ب",
+            formatSyncProgressDetail(
+                HomeSyncStatus(
+                    syncing = true,
+                    progressFraction = 0.45f,
+                    downloadedBytes = 9L * 1_048_576,
+                    totalBytes = 20L * 1_048_576,
+                ),
+            ),
+        )
     }
 }

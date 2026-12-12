@@ -36,10 +36,15 @@ object ProgramActions {
         isNew: Boolean = program.id == 0L,
         includeNameInToast: Boolean = false,
     ): String {
-        val saved = Repo.upsert(program)
+        val stamped = if (isNew && program.addedAt == 0L) {
+            program.copy(addedAt = System.currentTimeMillis())
+        } else {
+            program
+        }
+        val saved = Repo.upsert(stamped)
         Folders.releaseUnusedAsync(ctx)
         SyncScheduler.schedulePeriodic(ctx)
-        if (saved.enabled && Repo.apiToken.isNotBlank()) {
+        if (saved.enabled && Repo.apiToken.isNotBlank() && (!isNew || saved.awaitingSchedule)) {
             SyncScheduler.enqueueNow(ctx)
         }
         return formatSaveAnnouncement(saved, isNew = isNew, includeName = includeNameInToast)
@@ -137,6 +142,7 @@ object ProgramActions {
         lockToObservedDays: Boolean = false,
         todayCairo: LocalDate = LocalDate.now(CAIRO_ZONE),
         hasTodayFeed: Boolean = true,
+        nowMs: Long = System.currentTimeMillis(),
     ): Program {
         val daysMask = if (lockToObservedDays && item.observedDays != 0) item.observedDays else ALL_DAYS
         val todayStr = todayCairo.toString()
@@ -163,10 +169,15 @@ object ProgramActions {
             skippedDate = if (hasTodayFeed && !item.airsToday) todayStr else "",
             singleDailySlot = item.singleDailySlot || base.singleDailySlot,
             awaitingSchedule = false,
+            addedAt = existing?.addedAt ?: nowMs,
         )
     }
 
-    internal fun buildAwaitingProgram(name: String, folderUri: String = ""): Program {
+    internal fun buildAwaitingProgram(
+        name: String,
+        folderUri: String = "",
+        nowMs: Long = System.currentTimeMillis(),
+    ): Program {
         val trimmed = name.trim()
         return Program(
             id = 0,
@@ -181,6 +192,7 @@ object ProgramActions {
             slotMinutes = -1,
             singleDailySlot = true,
             awaitingSchedule = true,
+            addedAt = nowMs,
         )
     }
 
@@ -202,6 +214,7 @@ object ProgramActions {
         days: Int,
         folderUri: String,
         timeEdited: Boolean = false,
+        nowMs: Long = System.currentTimeMillis(),
     ): Program {
         val trimmedName = name.trim()
         if (existing == null) {
@@ -213,6 +226,7 @@ object ProgramActions {
                 durationMin = durationMin,
                 days = days,
                 folderUri = folderUri,
+                addedAt = nowMs,
             )
         }
         val nameChanged = existing.name != trimmedName
@@ -235,6 +249,7 @@ object ProgramActions {
             } else {
                 existing.scheduleId
             },
+            addedAt = existing.addedAt,
         )
     }
 

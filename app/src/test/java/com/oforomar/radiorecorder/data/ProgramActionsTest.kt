@@ -207,4 +207,53 @@ class ProgramActionsTest {
         assertEquals("بانتظار الجدول", awaitingDisplay.primary)
         assertNull(awaitingDisplay.secondary)
     }
+
+    @Test
+    fun buildersStampAddedAtForNewProgramsAndPreserveOnEdit() {
+        val item = ScheduleItem(id = "prog_1", title = "حديث", hour = 8, minute = 0, durationMin = 30)
+        val createdFromSched = ProgramActions.buildFromScheduleItem(
+            item = item,
+            existing = null,
+            folderUri = "",
+            todayCairo = today,
+            nowMs = 12_345L,
+        )
+        assertEquals(12_345L, createdFromSched.addedAt)
+
+        val updatedFromSched = ProgramActions.buildFromScheduleItem(
+            item = item,
+            existing = createdFromSched,
+            folderUri = "",
+            todayCairo = today,
+            nowMs = 99_999L,
+        )
+        assertEquals(12_345L, updatedFromSched.addedAt)
+
+        val awaiting = ProgramActions.buildAwaitingProgram("موسمي", nowMs = 54_321L)
+        assertEquals(54_321L, awaiting.addedAt)
+
+        val createdCustom = ProgramActions.applyEditorSave(
+            existing = null,
+            name = "يدوي",
+            hour = 9,
+            minute = 0,
+            durationMin = 30,
+            days = ALL_DAYS,
+            folderUri = "",
+            nowMs = 77_777L,
+        )
+        assertEquals(77_777L, createdCustom.addedAt)
+
+        val editedCustom = ProgramActions.applyEditorSave(
+            existing = createdCustom,
+            name = "يدوي معدّل",
+            hour = 10,
+            minute = 0,
+            durationMin = 45,
+            days = ALL_DAYS,
+            folderUri = "",
+            nowMs = 88_888L,
+        )
+        assertEquals(77_777L, editedCustom.addedAt)
+    }
 }

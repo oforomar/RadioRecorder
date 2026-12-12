@@ -6,6 +6,7 @@ import com.oforomar.radiorecorder.model.ScheduleFeed
 import com.oforomar.radiorecorder.model.ScheduleItem
 import com.oforomar.radiorecorder.model.ServerEpisode
 import com.oforomar.radiorecorder.model.ServerStatus
+import okhttp3.Call
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -117,6 +118,7 @@ object ServerClient {
         trailMin: Int,
         output: OutputStream,
         onProgress: (downloadedBytes: Long, totalBytes: Long) -> Unit = { _, _ -> },
+        onCallCreated: (Call) -> Unit = {},
         httpClient: OkHttpClient = downloadClient,
         baseUrl: String = Repo.serverUrl,
         apiToken: String = Repo.apiToken,
@@ -127,7 +129,7 @@ object ServerClient {
             .addQueryParameter("leadMin", leadMin.toString())
             .addQueryParameter("trailMin", trailMin.toString())
             .build()
-        return executeDownload(httpClient, url.toString(), apiToken, output, onProgress)
+        return executeDownload(httpClient, url.toString(), apiToken, output, onProgress, onCallCreated)
     }
 
     fun downloadClip(
@@ -137,6 +139,7 @@ object ServerClient {
         airDate: String,
         output: OutputStream,
         onProgress: (downloadedBytes: Long, totalBytes: Long) -> Unit = { _, _ -> },
+        onCallCreated: (Call) -> Unit = {},
         httpClient: OkHttpClient = downloadClient,
         baseUrl: String = Repo.serverUrl,
         apiToken: String = Repo.apiToken,
@@ -148,7 +151,7 @@ object ServerClient {
             .addQueryParameter("title", title)
             .addQueryParameter("airDate", airDate)
             .build()
-        return executeDownload(httpClient, url.toString(), apiToken, output, onProgress)
+        return executeDownload(httpClient, url.toString(), apiToken, output, onProgress, onCallCreated)
     }
 
     fun describeError(e: Throwable): String = when (e) {
@@ -190,11 +193,15 @@ object ServerClient {
         apiToken: String,
         output: OutputStream,
         onProgress: (Long, Long) -> Unit,
+        onCallCreated: (Call) -> Unit,
     ): DownloadResult {
         val req = buildRequest(url, apiToken).newBuilder()
             .header("Accept", "audio/mpeg")
+            .header("Accept-Encoding", "identity")
             .build()
-        httpClient.newCall(req).execute().use { resp ->
+        val call = httpClient.newCall(req)
+        onCallCreated(call)
+        call.execute().use { resp ->
             if (!resp.isSuccessful) {
                 throw ServerException(resp.code, "HTTP ${resp.code}")
             }
@@ -202,10 +209,14 @@ object ServerClient {
             val total = body.contentLength()
             val status = parseRecStatus(resp.header("X-Recording-Status"))
             val gapSec = resp.header("X-Recording-Gap-Sec")?.toIntOrNull() ?: 0
-            val buf = ByteArray(32 * 1024)
+            val buf = ByteArray(64 * 1024)
             var downloaded = 0L
+            onProgress(0L, total)
             body.byteStream().use { input ->
                 while (true) {
+                    if (call.isCanceled() || Thread.currentThread().isInterrupted) {
+                        throw IOException("Canceled")
+                    }
                     val n = input.read(buf)
                     if (n < 0) break
                     if (n == 0) continue

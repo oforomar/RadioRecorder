@@ -101,6 +101,7 @@ fun HomeRoute(
         onAdd = onAdd,
         onSettings = onSettings,
         onSyncNow = { viewModel.syncNow(onNeedsSettings = onSettings) },
+        onCancelSync = viewModel::cancelSync,
         onDismissError = viewModel::dismissError,
         onTimeClick = { timeEditFor = it },
         onToggle = viewModel::toggleEnabled,
@@ -168,6 +169,7 @@ fun HomeScreen(
     onAdd: () -> Unit,
     onSettings: () -> Unit,
     onSyncNow: () -> Unit,
+    onCancelSync: () -> Unit = {},
     onDismissError: () -> Unit,
     onTimeClick: (Program) -> Unit,
     onToggle: (Program, Boolean) -> Unit,
@@ -252,6 +254,7 @@ fun HomeScreen(
                 item(key = "sync_banner") {
                     SyncProgressBanner(
                         syncStatus = state.syncStatus,
+                        onCancel = onCancelSync,
                         modifier = Modifier.animateItem(),
                     )
                 }
@@ -384,6 +387,7 @@ private fun TokenSetupBanner(
 @Composable
 private fun SyncProgressBanner(
     syncStatus: HomeSyncStatus,
+    onCancel: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val c = AppTheme.colors
@@ -391,35 +395,67 @@ private fun SyncProgressBanner(
     val r = AppTheme.radius
     val sz = AppTheme.sizes
     val t = AppTheme.type
+    val detail = formatSyncProgressDetail(syncStatus)
 
     AppCard(modifier = modifier, tone = AppCardTone.Accent) {
-        Column(verticalArrangement = Arrangement.spacedBy(s.md)) {
+        Column(verticalArrangement = Arrangement.spacedBy(s.sm)) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(s.sm),
             ) {
                 LivePulseDot(color = c.accent, size = s.sm)
-                Text(
-                    text = if (syncStatus.currentTitle.isNotEmpty()) {
-                        "جارٍ تحميل «${syncStatus.currentTitle}»…"
+                Column(modifier = Modifier.weight(1f)) {
+                    val titleText = if (syncStatus.currentTitle.isNotEmpty()) {
+                        if (syncStatus.totalToDownload > 1) {
+                            "جارٍ تحميل «${syncStatus.currentTitle}» (${Ar.num(syncStatus.downloadedCount + 1)}/${Ar.num(syncStatus.totalToDownload)})…"
+                        } else {
+                            "جارٍ تحميل «${syncStatus.currentTitle}»…"
+                        }
                     } else {
                         "جارٍ مزامنة الحلقات من الخادم…"
-                    },
-                    style = t.body.semibold(),
-                    color = c.onAccentSoft,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
+                    }
+                    Text(
+                        text = titleText,
+                        style = t.body.semibold(),
+                        color = c.onAccentSoft,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (!detail.isNullOrBlank()) {
+                        Text(
+                            text = detail,
+                            style = t.caption.tabular(),
+                            color = c.onAccentSoft,
+                        )
+                    }
+                }
+                AppButton(
+                    text = "إيقاف",
+                    onClick = onCancel,
+                    variant = AppButtonVariant.Text,
                 )
             }
-            LinearProgressIndicator(
-                color = c.accent,
-                trackColor = c.accent.copy(alpha = 0.2f),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(sz.progressHeight)
-                    .clip(r.pillShape),
-            )
+            val fraction = syncStatus.progressFraction
+            if (fraction != null) {
+                LinearProgressIndicator(
+                    progress = { fraction },
+                    color = c.accent,
+                    trackColor = c.accent.copy(alpha = 0.2f),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(sz.progressHeight)
+                        .clip(r.pillShape),
+                )
+            } else {
+                LinearProgressIndicator(
+                    color = c.accent,
+                    trackColor = c.accent.copy(alpha = 0.2f),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(sz.progressHeight)
+                        .clip(r.pillShape),
+                )
+            }
         }
     }
 }

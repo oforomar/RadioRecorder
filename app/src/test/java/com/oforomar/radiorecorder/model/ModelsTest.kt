@@ -41,6 +41,7 @@ class ModelsTest {
             confirmedDate = "2026-12-01",
             singleDailySlot = true,
             awaitingSchedule = true,
+            addedAt = 1_796_440_000_000L,
         )
         val decoded = Program.fromJson(original.toJson())
         assertEquals(original, decoded)
@@ -153,6 +154,7 @@ class ModelsTest {
         assertEquals("", first.confirmedDate)
         assertFalse(first.singleDailySlot)
         assertFalse(first.awaitingSchedule)
+        assertEquals(0L, first.addedAt)
 
         val second = Program.fromJson(arr.getJSONObject(1))
         assertEquals(62, second.days)
@@ -162,6 +164,7 @@ class ModelsTest {
         assertEquals("", second.confirmedDate)
         assertFalse(second.singleDailySlot)
         assertFalse(second.awaitingSchedule)
+        assertEquals(0L, second.addedAt)
     }
 
     @Test

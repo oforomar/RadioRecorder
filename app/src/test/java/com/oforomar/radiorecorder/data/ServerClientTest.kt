@@ -74,11 +74,15 @@ class ServerClientTest {
             server.takeRequest()
 
             val out = ByteArrayOutputStream()
+            val progressCalls = mutableListOf<Pair<Long, Long>>()
+            var callCreatedCount = 0
             val dl = ServerClient.downloadEpisode(
                 episodeId = "2026-12-05_prog_1_0600",
                 leadMin = 1,
                 trailMin = 2,
                 output = out,
+                onProgress = { dlBytes, totalBytes -> progressCalls.add(dlBytes to totalBytes) },
+                onCallCreated = { callCreatedCount++ },
                 httpClient = client,
                 baseUrl = base,
                 apiToken = token,
@@ -87,8 +91,13 @@ class ServerClientTest {
             assertEquals(RecStatus.PARTIAL, dl.status)
             assertEquals(25, dl.gapSec)
             assertArrayEquals(mp3Payload, out.toByteArray())
+            assertEquals(1, callCreatedCount)
+            assertTrue(progressCalls.isNotEmpty())
+            assertEquals(mp3Payload.size.toLong(), progressCalls.last().first)
+            assertEquals(mp3Payload.size.toLong(), progressCalls.last().second)
             val dlReq = server.takeRequest()
             assertEquals("/api/episodes/2026-12-05_prog_1_0600.mp3?leadMin=1&trailMin=2", dlReq.path)
+            assertEquals("identity", dlReq.getHeader("Accept-Encoding"))
         }
     }
 

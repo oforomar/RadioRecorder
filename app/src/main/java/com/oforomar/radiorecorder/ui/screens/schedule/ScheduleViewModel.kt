@@ -71,7 +71,8 @@ class ScheduleViewModel(application: Application) : AndroidViewModel(application
         pendingShowOptions,
         pendingLockDays,
         downloadingNow,
-    ) { target, showOpts, lockDays, downloading ->
+        EpisodeSync.activeDownloads,
+    ) { target, showOpts, lockDays, downloading, activeMap ->
         SheetInput(
             itemKey = target.itemKey,
             watchName = target.watchName,
@@ -80,6 +81,7 @@ class ScheduleViewModel(application: Application) : AndroidViewModel(application
             showOptions = showOpts,
             lockDays = lockDays,
             downloadingNow = downloading,
+            activeDownloads = activeMap,
         )
     }
 
@@ -207,6 +209,7 @@ class ScheduleViewModel(application: Application) : AndroidViewModel(application
                 folderOk = sheetIn.folderOk,
                 showFolderOptions = sheetIn.showOptions,
                 downloadingNow = sheetIn.downloadingNow,
+                downloadProgress = sheetIn.activeDownloads[item.episodeId]?.fraction,
                 isCatalogMode = isCatalogMode,
                 canLockToObservedDays = item.observedDays != 0 && (item.observedDays and ALL_DAYS) != ALL_DAYS,
                 lockToObservedDays = sheetIn.lockDays,
@@ -468,5 +471,6 @@ class ScheduleViewModel(application: Application) : AndroidViewModel(application
         val showOptions: Boolean,
         val lockDays: Boolean,
         val downloadingNow: Boolean,
+        val activeDownloads: Map<String, EpisodeSync.DownloadProgress> = emptyMap(),
     )
 }

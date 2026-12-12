@@ -468,6 +468,10 @@ internal fun ScheduleItemSheetBody(
 
     if (sheet.item.available && sheet.item.episodeId.isNotEmpty()) {
         val dlLabel = when {
+            sheet.downloadingNow && sheet.downloadProgress != null -> {
+                val pct = (sheet.downloadProgress * 100f).toInt().coerceIn(0, 100)
+                "جارٍ التحميل · ${Ar.num(pct)}٪"
+            }
             sheet.downloadingNow -> "جارٍ التحميل…"
             sheet.isCatalogMode && sheet.item.bytes > 0 -> "تحميل أحدث حلقة الآن (${Ar.size(sheet.item.bytes)})"
             sheet.isCatalogMode -> "تحميل أحدث حلقة الآن"

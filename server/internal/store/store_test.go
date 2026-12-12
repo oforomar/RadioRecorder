@@ -200,3 +200,54 @@ func TestStoreV1MigrationBackfillAndCandidateEpisodes(t *testing.T) {
 	}
 }
 
+func TestGapsInRangeAndOverlapFromSlice(t *testing.T) {
+	ctx := context.Background()
+	st, err := Open(filepath.Join(t.TempDir(), "gaps.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	base := time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC).UnixMilli()
+	// Gap 1: [-10s .. +20s] overlaps start boundary
+	_ = st.AddGap(ctx, base-10_000, base+20_000, "g1")
+	// Gap 2: [+15s .. +45s] overlaps Gap 1
+	_ = st.AddGap(ctx, base+15_000, base+45_000, "g2")
+	// Gap 3: [+70s .. +110s] overlaps end boundary (+90s)
+	_ = st.AddGap(ctx, base+70_000, base+110_000, "g3")
+	// Gap 4: outside window completely
+	_ = st.AddGap(ctx, base+200_000, base+230_000, "g4")
+
+	winStart := base
+	winEnd := base + 90_000
+
+	gaps, err := st.GapsInRange(ctx, winStart, winEnd)
+	if err != nil {
+		t.Fatalf("GapsInRange: %v", err)
+	}
+	if len(gaps) != 3 {
+		t.Fatalf("expected 3 overlapping gaps, got %d", len(gaps))
+	}
+
+	gotSlice := OverlapGapSecondsFromSlice(gaps, winStart, winEnd)
+	gotDB, err := st.OverlapGapSeconds(ctx, winStart, winEnd)
+	if err != nil {
+		t.Fatalf("OverlapGapSeconds: %v", err)
+	}
+	// [0..45s] = 45s, [70..90s] = 20s => 65s
+	if gotSlice != 65 || gotDB != 65 {
+		t.Fatalf("mismatch: slice=%d db=%d want=65", gotSlice, gotDB)
+	}
+
+	// Unsorted slice with out-of-range gaps still yields exact same result.
+	unsorted := []Gap{
+		{StartEpochMs: base + 200_000, EndEpochMs: base + 230_000},
+		gaps[2],
+		gaps[0],
+		gaps[1],
+	}
+	if got := OverlapGapSecondsFromSlice(unsorted, winStart, winEnd); got != 65 {
+		t.Fatalf("unsorted slice = %d, want 65", got)
+	}
+}
+

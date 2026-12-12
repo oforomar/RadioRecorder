@@ -80,6 +80,32 @@ object ScheduleSync {
         refresh(ctx)
     }
 
+    suspend fun refreshIfOlderThan(ctx: Context, maxAgeMs: Long): Result<ScheduleFeed> {
+        val appCtx = ctx.applicationContext
+        if (maxAgeMs > 0L) {
+            withContext(Dispatchers.IO) { loadCached(appCtx) }
+            val current = _feed.value
+            val todayCairo = LocalDate.now(CAIRO_ZONE).toString()
+            if (current != null && current.date == todayCairo && System.currentTimeMillis() - lastRefreshMs < maxAgeMs) {
+                return Result.success(current)
+            }
+        }
+        return refresh(appCtx)
+    }
+
+    suspend fun refreshCatalogIfOlderThan(ctx: Context, maxAgeMs: Long): Result<ScheduleFeed> {
+        val appCtx = ctx.applicationContext
+        if (maxAgeMs > 0L) {
+            withContext(Dispatchers.IO) { loadCachedCatalog(appCtx) }
+            val current = _catalog.value
+            val todayCairo = LocalDate.now(CAIRO_ZONE).toString()
+            if (current != null && current.todayDate == todayCairo && System.currentTimeMillis() - lastCatalogRefreshMs < maxAgeMs) {
+                return Result.success(current)
+            }
+        }
+        return refreshCatalog(appCtx)
+    }
+
     suspend fun refresh(ctx: Context, date: String? = null): Result<ScheduleFeed> = withContext(Dispatchers.IO) {
         val appCtx = ctx.applicationContext
         loadCached(appCtx)

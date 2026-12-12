@@ -32,6 +32,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
@@ -131,6 +132,7 @@ fun RecordingsRoute(
         onShare = { rec -> shareAudio(ctx, rec.uri, rec.fileName) },
         onDeleteRequest = { deleteFor = it },
         onDownloadRemote = viewModel::downloadEpisode,
+        onCancelDownload = viewModel::cancelDownload,
         onSeekTo = player::seekTo,
         onSkipBy = player::skipBy,
         onCycleSpeed = player::cycleSpeed,
@@ -185,6 +187,7 @@ fun RecordingsScreen(
     onShare: (Recording) -> Unit,
     onDeleteRequest: (Recording) -> Unit,
     onDownloadRemote: (ServerEpisode) -> Unit,
+    onCancelDownload: (String) -> Unit = {},
     onSeekTo: (Int) -> Unit,
     onSkipBy: (Int) -> Unit,
     onCycleSpeed: () -> Unit,
@@ -367,9 +370,9 @@ fun RecordingsScreen(
                         items(state.pendingRemote, key = { it.episodeId }) { ep ->
                             RemoteEpisodeCard(
                                 ep = ep,
-                                downloading = state.downloadingEpisodeId == ep.episodeId,
-                                enabled = state.downloadingEpisodeId == null,
+                                downloadState = state.downloads[ep.episodeId],
                                 onDownload = { onDownloadRemote(ep) },
+                                onCancel = { onCancelDownload(ep.episodeId) },
                                 modifier = Modifier.animateItem(),
                             )
                         }
@@ -531,13 +534,15 @@ private fun LocalRecordingCard(
 @Composable
 private fun RemoteEpisodeCard(
     ep: ServerEpisode,
-    downloading: Boolean,
-    enabled: Boolean,
+    downloadState: EpisodeDownloadUi?,
     onDownload: () -> Unit,
+    onCancel: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val c = AppTheme.colors
     val s = AppTheme.spacing
+    val r = AppTheme.radius
+    val sz = AppTheme.sizes
     val t = AppTheme.type
 
     AppCard(modifier = modifier, tone = AppCardTone.Subtle) {
@@ -557,15 +562,61 @@ private fun RemoteEpisodeCard(
                     )
                 }
             }
-            AppButton(
-                text = if (downloading) "جارٍ التحميل…" else "تحميل الحلقة",
-                onClick = onDownload,
-                variant = AppButtonVariant.Secondary,
-                icon = DownloadIcon,
-                loading = downloading,
-                enabled = enabled,
-                modifier = Modifier.fillMaxWidth(),
-            )
+            if (downloadState == null) {
+                AppButton(
+                    text = "تحميل الحلقة",
+                    onClick = onDownload,
+                    variant = AppButtonVariant.Secondary,
+                    icon = DownloadIcon,
+                    enabled = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            } else {
+                Column(verticalArrangement = Arrangement.spacedBy(s.sm)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(s.sm),
+                    ) {
+                        Text(
+                            text = formatEpisodeDownloadLabel(downloadState),
+                            style = t.secondary.semibold().tabular(),
+                            color = c.accent,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                        AppButton(
+                            text = "إلغاء",
+                            onClick = onCancel,
+                            variant = AppButtonVariant.Text,
+                        )
+                    }
+                    if (!downloadState.queued) {
+                        val fraction = downloadState.progressFraction
+                        if (fraction != null) {
+                            LinearProgressIndicator(
+                                progress = { fraction },
+                                color = c.accent,
+                                trackColor = c.accentSoft,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(sz.progressHeight)
+                                    .clip(r.pillShape),
+                            )
+                        } else {
+                            LinearProgressIndicator(
+                                color = c.accent,
+                                trackColor = c.accentSoft,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(sz.progressHeight)
+                                    .clip(r.pillShape),
+                            )
+                        }
+                    }
+                }
+            }
         }
     }
 }

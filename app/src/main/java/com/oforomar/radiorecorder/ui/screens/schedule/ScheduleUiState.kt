@@ -125,6 +125,7 @@ data class ScheduleSheetState(
     val folderOk: Boolean,
     val showFolderOptions: Boolean,
     val downloadingNow: Boolean,
+    val downloadProgress: Float? = null,
     val isCatalogMode: Boolean = false,
     val canLockToObservedDays: Boolean = item.observedDays != 0 && (item.observedDays and ALL_DAYS) != ALL_DAYS,
     val lockToObservedDays: Boolean = false,
